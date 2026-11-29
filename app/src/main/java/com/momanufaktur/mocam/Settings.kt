@@ -171,6 +171,9 @@ class Settings(ctx: Context) {
         set(v) = p.edit().putInt("gif3Pct$ps", v).apply()
     val gifRepeats: List<Int>
         get() = listOfNotNull(gif2Pct.takeIf { gif2On }, gif3Pct.takeIf { gif3On })
+    /** Intro/Outro als Foto: Anzeigedauer in Sekunden (je Projekt, gleiche Auswahl wie bei der Bauchbinde). */
+    fun clipImageSec(kind: String): Int = p.getInt("clipImgSec_$kind$ps", 5)
+    fun setClipImageSec(kind: String, sec: Int) { p.edit().putInt("clipImgSec_$kind$ps", sec).apply() }
     fun setClipName(kind: String, name: String?) {
         p.edit().putString("clipName_$kind$ps", name).apply()
     }

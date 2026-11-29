@@ -19,7 +19,7 @@ object Backup {
     private val PREFS = listOf("mocam", "mocam_donate", "mocam_stats")
 
     private fun clipFiles(ctx: Context) =
-        ctx.filesDir.listFiles { f -> f.isFile && (f.name.startsWith("intro_") || f.name.startsWith("outro_")) && f.name.endsWith(".mp4") }
+        ctx.filesDir.listFiles { f -> f.isFile && (f.name.startsWith("intro_") || f.name.startsWith("outro_")) && (f.name.endsWith(".mp4") || f.name.endsWith(".jpg")) }
             ?.toList().orEmpty()
 
     private fun logoFiles(ctx: Context) =

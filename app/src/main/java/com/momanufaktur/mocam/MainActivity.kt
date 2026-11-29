@@ -215,11 +215,19 @@ class MainActivity : AppCompatActivity() {
 
     private val pickIntro =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            if (uri != null) importClip(uri, introFile(), "intro")
+            if (uri != null) importClip(uri, projectClip("intro"), "intro")
         }
     private val pickOutro =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-            if (uri != null) importClip(uri, outroFile(), "outro")
+            if (uri != null) importClip(uri, projectClip("outro"), "outro")
+        }
+    private val pickIntroImage =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) importClipImage(uri, "intro")
+        }
+    private val pickOutroImage =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) importClipImage(uri, "outro")
         }
 
     private val pickLogo =
@@ -1377,24 +1385,51 @@ class MainActivity : AppCompatActivity() {
             if (settings.timeLimit > 0) editorContent.addView(uiText(
                 "Zeitlimit aktiv: Intro und Outro werden von der Aufnahmezeit abgezogen (jetzt ${effectiveLimit()} s Aufnahme).",
                 11f, Color.argb(170, 255, 255, 255)))
-            fun clipRow(label: String, kind: String, file: File, pick: () -> Unit) {
+            fun clipRow(label: String, kind: String, pickVideo: () -> Unit, pickImage: () -> Unit) {
+                val file = projectClipAny(kind)
                 val exists = file.exists()
+                val img = exists && isImageClip(file)
                 editorContent.addView(uiText(
-                    "$label: " + if (exists) (settings.clipName(kind) ?: "übernommener Clip") + " (${clipSeconds(file)} s)" else "– keiner gewählt –",
+                    "$label: " + if (exists) (if (img) "🖼 " else "🎞 ") + (settings.clipName(kind) ?: "übernommener Clip") +
+                        " (${clipSecondsOf(kind)} s)" else "– nichts gewählt –",
                     13f, if (exists) Color.WHITE else Color.argb(160, 255, 255, 255)).apply { setPadding(0, dp(10), 0, 0) })
                 val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(2), 0, 0) }
-                if (exists) row.addView(uiChip("▶ Abspielen") { playClip(file, label) }, wrapLp(6))
-                row.addView(uiChip(if (exists) "Ändern" else "$label wählen") { pick() }, wrapLp(6))
+                if (exists) row.addView(uiChip(if (img) "👁 Ansehen" else "▶ Abspielen") {
+                    if (img) showClipImage(file, label) else playClip(file, label) }, wrapLp(6))
+                row.addView(uiChip("🎞 Video …") { pickVideo() }, wrapLp(6))
+                row.addView(uiChip("🖼 Foto …") { pickImage() }, wrapLp(6))
                 if (exists) row.addView(uiChip("Entfernen") {
-                    file.delete(); settings.setClipName(kind, null)
+                    projectClipImage(kind).delete(); projectClip(kind).delete(); settings.setClipName(kind, null)
                     toast("$label für dieses Projekt entfernt")
+                    updateUi()
                     openProjectClipsEditor()
                 }, wrapLp(0))
-                editorContent.addView(row)
+                editorContent.addView(android.widget.HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false; addView(row) })
+                if (img) {
+                    editorContent.addView(uiText("Einblenddauer", 12f, Color.argb(200, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) })
+                    val durs = listOf(3, 5, 8, 10, 15)
+                    uiChoice(durs.map { "$it s" }, durs.indexOf(settings.clipImageSec(kind))) { i ->
+                        settings.setClipImageSec(kind, durs[i]); updateUi(); openProjectClipsEditor()
+                    }
+                }
             }
-            clipRow("Intro", "intro", introFile()) { pickIntro.launch("video/*") }
-            clipRow("Outro", "outro", outroFile()) { pickOutro.launch("video/*") }
+            clipRow("Intro", "intro", { pickIntro.launch("video/*") }, { pickIntroImage.launch("image/*") })
+            clipRow("Outro", "outro", { pickOutro.launch("video/*") }, { pickOutroImage.launch("image/*") })
+            editorContent.addView(uiText("Video oder Foto – ein Foto bleibt die gewählte Zeit stehen.",
+                11f, Color.argb(170, 255, 255, 255)).apply { setPadding(0, dp(8), 0, 0) })
         }
+    }
+
+    /** Intro/Outro-Foto in einem Dialog zeigen. */
+    private fun showClipImage(file: File, title: String) {
+        val iv = android.widget.ImageView(this).apply {
+            adjustViewBounds = true
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setImageBitmap(android.graphics.BitmapFactory.decodeFile(file.path,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }))
+        }
+        MaterialAlertDialogBuilder(this).setTitle("🖼 $title").setView(iv).setPositiveButton("Schließen", null).show()
     }
 
     /** Kleiner Player für Intro/Outro. */
@@ -2085,7 +2120,10 @@ class MainActivity : AppCompatActivity() {
         val photoFix = 0
         val bgMode = settings.bgModeNow
         val bgBlur = settings.bgBlur
-        val needsProcessing = !filter.isIdentity || logo != null || mirror || photoFix != 0 || bgMode > 0
+        // Fotomodus: Bauchbinde statisch ins Bild
+        val lowerSt = settings.lowerStyle
+        val lowerBmp = if (settings.lowerEnabled) LowerThird.render(settings.lowerName, settings.lowerTitle, lowerSt) else null
+        val needsProcessing = !filter.isIdentity || logo != null || mirror || photoFix != 0 || bgMode > 0 || lowerBmp != null
         val meta = ImageCapture.Metadata().apply { isReversedHorizontal = false }
 
         if (!quiet) flashScreen()
@@ -2119,7 +2157,8 @@ class MainActivity : AppCompatActivity() {
                     bg.execute {
                         val uri = try {
                             MediaStoreUtil.processAndSavePhoto(this@MainActivity, tmp, filter, logo, cx, cy, w, a, mirror, photoFix,
-                                post = if (bgMode > 0) { b -> Background.replaceInPhoto(this@MainActivity, b, bgMode, bgBlur) } else null)
+                                post = if (bgMode > 0) { b -> Background.replaceInPhoto(this@MainActivity, b, bgMode, bgBlur) } else null,
+                                lower = lowerBmp, lowerStyle = lowerSt)
                         } catch (t: Throwable) {
                             Log.e(TAG, "Fotoverarbeitung", t)
                             null
@@ -2563,8 +2602,10 @@ class MainActivity : AppCompatActivity() {
         val fk = from.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val tk = to.replace(Regex("[^A-Za-z0-9._-]"), "_")
         for (kind in listOf("intro", "outro")) {
-            val src = File(filesDir, "${kind}_$fk.mp4")
-            if (src.exists()) try { src.copyTo(File(filesDir, "${kind}_$tk.mp4"), overwrite = true) } catch (_: Exception) { }
+            for (ext in listOf("mp4", "jpg")) {
+                val src = File(filesDir, "${kind}_$fk.$ext")
+                if (src.exists()) try { src.copyTo(File(filesDir, "${kind}_$tk.$ext"), overwrite = true) } catch (_: Exception) { }
+            }
         }
         toast("Projekt kopiert: Einstellungen, Bauchbinde, Intro/Outro, Texte von „${projectName(from)}“ übernommen")
     }
@@ -3374,7 +3415,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Sekunden, die Intro und Outro des Projekts zum fertigen Video beitragen. */
     private fun introOutroSeconds(): Int =
-        if (!settings.introOutroEnabled) 0 else clipSeconds(introFile()) + clipSeconds(outroFile())
+        if (!settings.introOutroEnabled) 0 else clipSecondsOf("intro") + clipSecondsOf("outro")
 
     /** Aufnahme-Limit so, dass das fertige Video (mit Intro/Outro) genau das eingestellte Limit hat. */
     private fun effectiveLimit(): Int {
@@ -3383,8 +3424,16 @@ class MainActivity : AppCompatActivity() {
         return (l - introOutroSeconds()).coerceAtLeast(3)
     }
 
-    private fun introFile() = projectClip("intro")
-    private fun outroFile() = projectClip("outro")
+    /** Intro/Outro des Projekts: Foto (.jpg), falls gewählt, sonst Video (.mp4). */
+    private fun introFile() = projectClipAny("intro")
+    private fun outroFile() = projectClipAny("outro")
+    private fun projectClipImage(kind: String): File = File(filesDir, "${kind}_${settings.projectFileKey}.jpg")
+    private fun projectClipAny(kind: String): File = projectClipImage(kind).takeIf { it.exists() } ?: projectClip(kind)
+    private fun isImageClip(f: File) = f.name.endsWith(".jpg")
+    private fun clipSecondsOf(kind: String): Int {
+        val f = projectClipAny(kind)
+        return if (!f.exists()) 0 else if (isImageClip(f)) settings.clipImageSec(kind) else clipSeconds(f)
+    }
 
     /** Intro/Outro je Projekt; der alte gemeinsame Clip wird beim ersten Zugriff einmal übernommen. */
     private fun projectClip(kind: String): File = File(filesDir, "${kind}_${settings.projectFileKey}.mp4")
@@ -3422,6 +3471,46 @@ class MainActivity : AppCompatActivity() {
         settings.setFlag("clipCleanup1")
     }
 
+    /** Foto als Intro/Outro: aufrecht drehen, auf max. 1920 px verkleinern, als JPEG speichern. */
+    private fun importClipImage(uri: Uri, kind: String) {
+        toast("Foto wird übernommen …")
+        val name = try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (e: Exception) { null }
+        val target = projectClipImage(kind)
+        bg.execute {
+            val ok = try {
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                var s = 1
+                while (maxOf(o.outWidth, o.outHeight) / s > 1920) s *= 2
+                var b = contentResolver.openInputStream(uri)?.use {
+                    android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })
+                } ?: throw IllegalStateException("kein Bild")
+                val rot = try {
+                    contentResolver.openInputStream(uri)?.use {
+                        when (androidx.exifinterface.media.ExifInterface(it).getAttributeInt(
+                            androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, 1)) {
+                            6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f
+                        }
+                    } ?: 0f
+                } catch (_: Exception) { 0f }
+                if (rot != 0f) b = android.graphics.Bitmap.createBitmap(b, 0, 0, b.width, b.height,
+                    android.graphics.Matrix().apply { postRotate(rot) }, true)
+                target.outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }
+                true
+            } catch (e: Exception) { Log.w(TAG, "Intro/Outro-Foto", e); target.delete(); false }
+            runOnUiThread {
+                if (ok) settings.setClipName(kind, name ?: "Foto")
+                toast(if (ok) "Gespeichert – Foto wird ${settings.clipImageSec(kind)} s eingeblendet" else "Foto konnte nicht geladen werden")
+                updateUi()
+                projectRefresh?.invoke()
+            }
+        }
+    }
+
     private fun importClip(uri: Uri, target: File, kind: String) {
         toast("Clip wird übernommen …")
         val name = try {
@@ -3434,6 +3523,7 @@ class MainActivity : AppCompatActivity() {
             val ok = try {
                 contentResolver.openInputStream(uri)?.use { input -> target.outputStream().use { input.copyTo(it) } } != null
             } catch (e: Exception) { false }
+            if (ok) projectClipImage(kind).delete()
             runOnUiThread {
                 toast(if (ok) "Gespeichert" else "Clip konnte nicht geladen werden")
                 if (settingsPanel.visibility == View.VISIBLE) buildSettings()
@@ -3452,6 +3542,7 @@ class MainActivity : AppCompatActivity() {
             settings.lowerRepeats else emptyList()
         if (!subs && intro == null && outro == null && lowerPost.isEmpty()) return false
         post.enqueue(PostProcessor.Job(uri, recordingFolder, subs, intro, outro,
+            settings.clipImageSec("intro"), settings.clipImageSec("outro"),
             settings.subtitleMode, settings.subtitleStyle, settings.subtitleLang,
             settings.subtitleEngine, settings.subtitleWords, settings.subtitleSkipPauses,
             lowerPost, settings.lowerName, settings.lowerTitle, settings.lowerStyle, settings.lowerSeconds))
@@ -4499,7 +4590,9 @@ class MainActivity : AppCompatActivity() {
         btnVoice.text = if (settings.voiceTrigger) "🗣 Sprache an" else "🗣 Sprache aus"
         updateStatus()
         btnLower.text = if (settings.lowerEnabled) "🪪 Bauchbinde an" else "🪪 Bauchbinde aus"
-        btnLower.visibility = if (videoMode) View.VISIBLE else View.GONE
+        btnLower.visibility = View.VISIBLE
+        val lowerStatic = !videoMode && settings.lowerEnabled
+        if (overlay.lowerStatic != lowerStatic) { overlay.lowerStatic = lowerStatic; overlay.invalidate() }
         btnTimelapse.text = if (settings.timelapse == 0) "⏩ Zeitraffer aus" else "⏩ Zeitraffer ${settings.timelapse}x"
         btnTimelapse.visibility = if (videoMode) View.VISIBLE else View.GONE
         audioLevel.visibility = if (rec && settings.audio && settings.timelapse == 0) View.VISIBLE else View.GONE

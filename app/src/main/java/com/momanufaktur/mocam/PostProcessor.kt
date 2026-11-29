@@ -37,6 +37,9 @@ class PostProcessor(private val ctx: Context) {
         val subtitles: Boolean,
         val intro: File?,
         val outro: File?,
+        /** Intro/Outro als Foto (.jpg): Anzeigedauer in Sekunden */
+        val introImageSec: Int = 5,
+        val outroImageSec: Int = 5,
         /** "burn" = einbrennen, "srt" = .srt-Datei, "both" = beides */
         val subMode: String = "burn",
         val subStyle: SubtitleStyle = SubtitleStyle(),
@@ -173,8 +176,7 @@ class PostProcessor(private val ctx: Context) {
         val fit = Presentation.createForWidthAndHeight(w, h, Presentation.LAYOUT_SCALE_TO_FIT)
 
         val items = mutableListOf<EditedMediaItem>()
-        job.intro?.let { items += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(it)))
-            .setEffects(Effects(emptyList(), listOf(fit))).build() }
+        job.intro?.let { items += clipItem(it, job.introImageSec, fit) }
 
         val mainEffects = mutableListOf<androidx.media3.common.Effect>(fit)
         val overlays = mutableListOf<androidx.media3.effect.TextureOverlay>()
@@ -184,8 +186,7 @@ class PostProcessor(private val ctx: Context) {
         items += EditedMediaItem.Builder(MediaItem.fromUri(job.input))
             .setEffects(Effects(emptyList(), mainEffects)).build()
 
-        job.outro?.let { items += EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(it)))
-            .setEffects(Effects(emptyList(), listOf(fit))).build() }
+        job.outro?.let { items += clipItem(it, job.outroImageSec, fit) }
 
         val composition = Composition.Builder(EditedMediaItemSequence.Builder(items).build())
             .experimentalSetForceAudioTrack(true)
@@ -204,7 +205,7 @@ class PostProcessor(private val ctx: Context) {
                             Log.e(TAG, "Speichern", t); null
                         }
                         if (uri != null && srt) {
-                            val offset = job.intro?.let { durationSec(Uri.fromFile(it)) } ?: 0.0
+                            val offset = job.intro?.let { if (isImage(it)) job.introImageSec.toDouble() else durationSec(Uri.fromFile(it)) } ?: 0.0
                             try { saveSrt(displayName(uri), job.folder, toSrt(captions, offset)) } catch (t: Throwable) {
                                 Log.e(TAG, "SRT", t)
                             }
@@ -239,6 +240,20 @@ class PostProcessor(private val ctx: Context) {
         currentTransformer = transformer
         transformer.start(composition, outFile.absolutePath)
         startProgress(transformer)
+    }
+
+    private fun isImage(f: File) = f.name.endsWith(".jpg")
+
+    /** Intro/Outro: Video-Clip oder Foto, das [imageSec] Sekunden stehen bleibt. */
+    private fun clipItem(f: File, imageSec: Int, fit: Presentation): EditedMediaItem {
+        val uri = Uri.fromFile(f)
+        return if (isImage(f)) {
+            val mi = MediaItem.Builder().setUri(uri).setMimeType(androidx.media3.common.MimeTypes.IMAGE_JPEG)
+                .setImageDurationMs(imageSec * 1000L).build()
+            EditedMediaItem.Builder(mi).setFrameRate(30)
+                .setEffects(Effects(emptyList(), listOf(fit))).build()
+        } else EditedMediaItem.Builder(MediaItem.fromUri(uri))
+            .setEffects(Effects(emptyList(), listOf(fit))).build()
     }
 
     /** Bauchbinde zu x % der Aufnahmezeit (Länge des Hauptvideos, ohne Intro/Outro). */

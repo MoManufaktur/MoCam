@@ -66,7 +66,10 @@ object MediaStoreUtil {
         mirror: Boolean = false,
         fix: Int = 0,
         /** z. B. Hintergrund ersetzen – am aufrechten, gefilterten Bild, vor dem Logo */
-        post: ((Bitmap) -> Bitmap)? = null
+        post: ((Bitmap) -> Bitmap)? = null,
+        /** Bauchbinde statisch ins Foto (Fotomodus) */
+        lower: Bitmap? = null,
+        lowerStyle: LowerThirdStyle? = null
     ): Uri? {
         val decoded = BitmapFactory.decodeFile(src.path) ?: return null
 
@@ -112,6 +115,15 @@ object MediaStoreUtil {
             val lp = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
             lp.alpha = (alpha * 255).toInt().coerceIn(0, 255)
             canvas.drawBitmap(logo, null, RectF(left, top, left + lw, top + lh), lp)
+        }
+
+        if (lower != null && lowerStyle != null) {
+            val bw = lowerStyle.width * out.width
+            val bh = bw * lower.height / lower.width
+            val left = lowerStyle.x * out.width
+            val bottom = lowerStyle.y * out.height
+            canvas.drawBitmap(lower, null, RectF(left, bottom - bh, left + bw, bottom),
+                Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
         }
 
         val uri = saveJpeg(ctx, out, fileName("MoCam"))

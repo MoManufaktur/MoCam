@@ -55,6 +55,8 @@ class CameraOverlayView @JvmOverloads constructor(
         set(v) { field = v; invalidate() }
     /** Bauchbinde dauerhaft zeigen (während sie eingestellt wird). */
     var lowerPinned = false
+    /** Fotomodus: Bauchbinde steht dauerhaft (so wie sie im Foto landet). */
+    var lowerStatic = false
         set(v) { field = v; invalidate() }
     /** #9 Untertitel-Vorschau (während sie eingestellt werden). */
     var subPreviewText: String? = null
@@ -193,7 +195,7 @@ class CameraOverlayView @JvmOverloads constructor(
             }
         }
         lowerBitmap?.let { lb ->
-            val a = if (lowerPinned) 1f else LowerThird.alphaNow(lowerStartMs, lowerDurationMs)
+            val a = if (lowerPinned || lowerStatic) 1f else LowerThird.alphaNow(lowerStartMs, lowerDurationMs)
             if (a > 0f) {
                 val cr = contentRect(tmpRect)
                 val w = lowerStyle.width * cr.width()
@@ -202,7 +204,7 @@ class CameraOverlayView @JvmOverloads constructor(
                 val bottom = cr.top + lowerStyle.y * cr.height()
                 lowerPaint.alpha = (a * 255).toInt()
                 canvas.drawBitmap(lb, null, RectF(left, bottom - h, left + w, bottom), lowerPaint)
-                if (!lowerPinned) postInvalidateOnAnimation()
+                if (!lowerPinned && !lowerStatic) postInvalidateOnAnimation()
             }
         }
         subPreviewText?.let { t ->
