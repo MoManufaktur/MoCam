@@ -739,7 +739,10 @@ class MainActivity : AppCompatActivity() {
         Faces.items = Faces.itemsFromJson(settings.faceItems)
         Faces.bubble = Faces.bubbleFromJson(settings.faceBubble)
         fxState.faceDetector = { b -> Faces.processLive(b, fxState) }
+        fxState.upRotFront = Faces.rotFor(true); fxState.upRotBack = Faces.rotFor(false)
         applyFace()
+        Looks.init(this)
+        applyLook()
         updateUi()
     }
 
@@ -747,6 +750,16 @@ class MainActivity : AppCompatActivity() {
         filterBar.removeAllViews()
         filterViews.clear()
         val pad = dp(12)
+        lookChip = TextView(this).apply {
+            textSize = 13f
+            setPadding(pad, dp(7), pad, dp(7))
+            gravity = Gravity.CENTER
+            setOnClickListener { editorReturnToSettings = false; openLookEditor() }
+            setOnLongClickListener { setLookEnabled(!settings.lookEnabled); true }
+        }
+        filterBar.addView(lookChip, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+        styleLookChip()
         Filters.ALL.forEachIndexed { i, f ->
             val tv = TextView(this).apply {
                 text = f.name
@@ -763,6 +776,120 @@ class MainActivity : AppCompatActivity() {
         }
         highlightFilter()
     }
+
+    private var lookChip: TextView? = null
+
+    private fun styleLookChip() {
+        val c = lookChip ?: return
+        val on = settings.lookEnabled
+        c.text = if (on) "🎞 ${Looks.def(settings.lookId)?.name ?: "Look"}" else "🎞 Looks"
+        c.setBackgroundResource(if (on) R.drawable.chip_bg_selected else R.drawable.chip_bg)
+        c.setTextColor(if (on) Color.BLACK else Color.WHITE)
+    }
+
+    // =====================================================================
+    // Looks (Kino, Retro, Jahreszeiten, Stil)
+    // =====================================================================
+
+    private fun lookParts(d: LookDef): Set<LookPart> {
+        val m = settings.lookPartsMask(d.id)
+        return if (m < 0) d.defaults else d.parts.filter { (m shr it.idx) and 1 == 1 }.toSet()
+    }
+
+    private fun setLookParts(d: LookDef, parts: Set<LookPart>) {
+        settings.setLookPartsMask(d.id, parts.fold(0) { acc, p -> acc or (1 shl p.idx) })
+    }
+
+    private fun currentLookParams(): Looks.Params? {
+        if (!settings.lookEnabled) return null
+        val d = Looks.def(settings.lookId) ?: return null
+        return Looks.Params(d.id, settings.lookStrength(d.id, d.strength), lookParts(d))
+    }
+
+    private fun applyLook() {
+        val p = currentLookParams()
+        fxState.look = p
+        fxState.maskNeeded = p?.needsMask == true
+        Looks.refreshStamp()
+        styleLookChip()
+    }
+
+    private fun setLookEnabled(on: Boolean) {
+        settings.lookEnabled = on
+        if (on && !effectActive) toast("Looks werden in diesem Modus nicht live gezeigt")
+        applyLook()
+        updateUi()
+    }
+
+    private fun openLookEditor() {
+        openEditor("🎞 Looks") {
+            editorContent.addView(uiText(
+                "Filme im Stil alter Kinos, Retro-Kameras, der Jahreszeiten oder als Neon-Look – live in Vorschau, " +
+                    "Video und Foto. Logo und Bauchbinde bleiben scharf obendrauf.", 12f, Color.argb(200, 255, 255, 255)))
+            editorContent.addView(SwitchCompat(this).apply {
+                text = "Look an"
+                setTextColor(Color.WHITE)
+                isChecked = settings.lookEnabled
+                setOnCheckedChangeListener { _, c -> setLookEnabled(c) }
+            })
+            val cur = Looks.def(settings.lookId) ?: Looks.ALL[0]
+            uiSection("Auswahl")
+            uiChoice(Looks.CATS, lookCat.takeIf { it >= 0 } ?: cur.cat) { i -> lookCat = i; openLookEditor() }
+            val cat = lookCat.takeIf { it >= 0 } ?: cur.cat
+            val inCat = Looks.ALL.filter { it.cat == cat }
+            uiChoice(inCat.map { it.name }, inCat.indexOfFirst { it.id == settings.lookId }) { i ->
+                settings.lookId = inCat[i].id
+                if (!settings.lookEnabled) settings.lookEnabled = true
+                applyLook(); updateUi(); openLookEditor()
+            }
+            if (cur.cat != cat) {
+                editorContent.addView(uiText("Aktiv: ${cur.name}", 11f, Color.argb(170, 255, 255, 255)))
+                return@openEditor
+            }
+            uiSection(cur.name)
+            uiSlider("Stärke", 0f, 1f, settings.lookStrength(cur.id, cur.strength)) { v ->
+                settings.setLookStrength(cur.id, v); fxState.look = currentLookParams()
+            }
+            val parts = lookParts(cur).toMutableSet()
+            cur.parts.forEach { part ->
+                if (part == LookPart.BEHIND && LookPart.PARTICLES !in parts) return@forEach
+                editorContent.addView(SwitchCompat(this).apply {
+                    text = when (part) {
+                        LookPart.PARTICLES -> when (cur.id) { 11 -> "Blüten"; 12 -> "Lichtpunkte"; 13 -> "Fallende Blätter"; 14 -> "Schneefall"; else -> part.label }
+                        LookPart.BEHIND -> "… hinter mir (Personen-Erkennung)"
+                        else -> part.label
+                    }
+                    setTextColor(Color.WHITE)
+                    isChecked = part in parts
+                    setOnCheckedChangeListener { _, c ->
+                        if (c) parts += part else parts -= part
+                        setLookParts(cur, parts)
+                        applyLook()
+                        if (part == LookPart.PARTICLES) openLookEditor()
+                    }
+                })
+            }
+            uiSection("Ton")
+            uiChoice(Looks.SOUNDS, settings.lookSound(cur.id, cur.sound)) { i -> settings.setLookSound(cur.id, i) }
+            uiChoice(Looks.VOLUMES.map { it.first }, settings.lookVolume) { i -> settings.lookVolume = i }
+            editorContent.addView(uiText("Das Geräusch wird nach der Aufnahme unter dein Video gemischt (dein Ton bleibt).",
+                11f, Color.argb(170, 255, 255, 255)))
+            editorContent.addView(SwitchCompat(this).apply {
+                text = "Einblendungen spiegeln (falls Datum/Text verkehrt herum steht)"
+                setTextColor(Color.WHITE)
+                isChecked = settings.faceBubbleFlip
+                setOnCheckedChangeListener { _, c -> settings.faceBubbleFlip = c; fxState.bubbleFlipFix = c }
+            })
+            uiButtons {
+                settings.setLookStrength(cur.id, cur.strength)
+                settings.setLookPartsMask(cur.id, -1)
+                settings.setLookSound(cur.id, cur.sound)
+                applyLook(); openLookEditor()
+            }
+        }
+    }
+
+    private var lookCat = -1
 
     private fun selectFilter(i: Int) {
         settings.filterIndex = i
@@ -1079,6 +1206,13 @@ class MainActivity : AppCompatActivity() {
                 (if (settings.bgEngine == Background.ENGINE_MEDIAPIPE) " · MediaPipe" else " · ML Kit"),
             QuickToggle({ settings.bgEnabled }, ::setBackgroundEnabled)) {
             openBackgroundEditor()
+        }
+
+        // Looks
+        entry("🎞 Looks", (if (settings.lookEnabled) "An · " else "Aus · ") +
+            (Looks.def(settings.lookId)?.name ?: "–"),
+            QuickToggle({ settings.lookEnabled }, ::setLookEnabled)) {
+            openLookEditor()
         }
 
         // Gesichts-Effekte
@@ -2371,7 +2505,8 @@ class MainActivity : AppCompatActivity() {
         val lowerSt = settings.lowerStyle
         val lowerBmp = if (settings.lowerEnabled) LowerThird.render(settings.lowerName, settings.lowerTitle, lowerSt) else null
         val faceFx = settings.faceEnabled && Faces.modelReady(this) && (Faces.items.isNotEmpty() || Faces.bubble.on)
-        val needsProcessing = !filter.isIdentity || logo != null || mirror || photoFix != 0 || bgMode > 0 || lowerBmp != null || faceFx
+        val lookP = currentLookParams()
+        val needsProcessing = !filter.isIdentity || logo != null || mirror || photoFix != 0 || bgMode > 0 || lowerBmp != null || faceFx || lookP != null
         val meta = ImageCapture.Metadata().apply { isReversedHorizontal = false }
 
         if (!quiet) flashScreen()
@@ -2405,10 +2540,16 @@ class MainActivity : AppCompatActivity() {
                     bg.execute {
                         val uri = try {
                             MediaStoreUtil.processAndSavePhoto(this@MainActivity, tmp, filter, logo, cx, cy, w, a, mirror, photoFix,
-                                post = if (bgMode > 0 || faceFx) { b ->
+                                post = if (bgMode > 0 || faceFx || lookP != null) { b ->
                                     var x = b
                                     if (bgMode > 0) x = Background.replaceInPhoto(this@MainActivity, x, bgMode, bgBlur)
                                     if (faceFx) x = Faces.applyToPhoto(x)
+                                    if (lookP != null) {
+                                        val mask = if (lookP.needsMask) Background.personMask(x) else null
+                                        val y = PhotoLook.apply(x, lookP, mask)
+                                        if (y !== x) x.recycle()
+                                        x = y
+                                    }
                                     x
                                 } else null,
                                 lower = lowerBmp, lowerStyle = lowerSt)
@@ -2438,6 +2579,7 @@ class MainActivity : AppCompatActivity() {
     @androidx.annotation.OptIn(ExperimentalPersistentRecording::class)
     private fun startRecording() {
         val vc = videoCapture ?: return
+        if (settings.lookEnabled) Looks.refreshStamp()
         MediaStoreUtil.subFolder = currentFolder()
         recordingFolder = MediaStoreUtil.subFolder
         voice.stop() // Mikrofon für die Aufnahme freigeben
@@ -3794,12 +3936,15 @@ class MainActivity : AppCompatActivity() {
         // Zusatz-Einblendungen der Bauchbinde: mit Zeitlimit live, ohne Limit erst hier (Länge steht jetzt fest)
         val lowerPost = if (settings.lowerEnabled && settings.timeLimit == 0 && settings.timelapse == 0)
             settings.lowerRepeats else emptyList()
-        if (!subs && intro == null && outro == null && lowerPost.isEmpty()) return false
+        val lookD = if (settings.lookEnabled) Looks.def(settings.lookId) else null
+        val sfx = lookD?.let { Looks.SOUND_FILES.getOrNull(settings.lookSound(it.id, it.sound)) }
+        if (!subs && intro == null && outro == null && lowerPost.isEmpty() && sfx == null) return false
         post.enqueue(PostProcessor.Job(uri, recordingFolder, subs, intro, outro,
             settings.clipImageSec("intro"), settings.clipImageSec("outro"),
             settings.subtitleMode, settings.subtitleStyle, settings.subtitleLang,
             settings.subtitleEngine, settings.subtitleWords, settings.subtitleSkipPauses,
-            lowerPost, settings.lowerName, settings.lowerTitle, settings.lowerStyle, settings.lowerSeconds))
+            lowerPost, settings.lowerName, settings.lowerTitle, settings.lowerStyle, settings.lowerSeconds,
+            sfx, Looks.VOLUMES.getOrElse(settings.lookVolume) { Looks.VOLUMES[1] }.second))
         toast("Video gespeichert – wird jetzt bearbeitet")
         return true
     }

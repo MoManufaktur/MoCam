@@ -153,6 +153,19 @@ object Background {
      * Foto: Hintergrund ersetzen. mode 1 = weichzeichnen, 2 = Foto, 3 = Video (Standbild bei 1 s).
      * Läuft im Hintergrund-Thread (wartet auf ML Kit).
      */
+    /** Personen-Maske eines Fotos (1 Byte je Pixel, ≤512 px) – z. B. für Partikel hinter der Person. */
+    fun personMask(photo: Bitmap): Triple<ByteBuffer, Int, Int>? = try {
+        val sc = minOf(1f, 512f / max(photo.width, photo.height))
+        val small = Bitmap.createScaledBitmap(photo, max(1, (photo.width * sc).roundToInt()), max(1, (photo.height * sc).roundToInt()), true)
+        val m = Tasks.await(single.process(InputImage.fromBitmap(small, 0)))
+        if (small !== photo) small.recycle()
+        val fb = m.buffer.apply { rewind() }
+        val out = ByteBuffer.allocateDirect(m.width * m.height).order(ByteOrder.nativeOrder())
+        for (i in 0 until m.width * m.height) out.put((fb.float.coerceIn(0f, 1f) * 255f).toInt().toByte())
+        out.position(0)
+        Triple(out, m.width, m.height)
+    } catch (e: Exception) { Log.w("MoCam", "Personen-Maske", e); null }
+
     fun replaceInPhoto(ctx: Context, photo: Bitmap, mode: Int, blur: Float): Bitmap {
         if (mode == 0) return photo
         return try {

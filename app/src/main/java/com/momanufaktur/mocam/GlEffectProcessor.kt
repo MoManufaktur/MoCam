@@ -106,6 +106,14 @@ class FxState {
     @Volatile var bubbleFlipFix = false
     /** Vierteldrehungen vom Erkennungsbild in die aufrechte Objekt-Ebene (automatisch gelernt) */
     @Volatile var faceRot = 0
+    /** Gleiche Drehung je Kamera – auch für Looks (Schnee fällt nach unten, Stempel steht richtig) */
+    @Volatile var upRotFront = 3
+    @Volatile var upRotBack = 0
+
+    // ---- Looks (Kino, Retro, Jahreszeiten, Stil) ----
+    @Volatile var look: Looks.Params? = null
+    /** Personen-Maske auch ohne Hintergrund-Austausch berechnen (Partikel hinter der Person) */
+    @Volatile var maskNeeded = false
 }
 
 /**
@@ -273,6 +281,9 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         val surface = surfaceOutput.getSurface(executor) { event ->
             val out = event.surfaceOutput
             val egl = outputs.remove(out)
+            lookFbos.remove(out)?.let {
+                GLES20.glDeleteFramebuffers(1, intArrayOf(it[0]), 0); GLES20.glDeleteTextures(1, intArrayOf(it[1]), 0)
+            }
             if (egl != null && !released) {
                 makeCurrentPbuffer()
                 EGL14.eglDestroySurface(display, egl)
@@ -395,8 +406,19 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         for ((out, egl) in outputs) {
             if (!EGL14.eglMakeCurrent(display, egl, egl, context)) continue
             out.updateTransformMatrix(addMatrix, identity)
-            GLES20.glViewport(0, 0, out.size.width, out.size.height)
-            draw(holder, out)
+            val lk = state.look
+            if (lk != null && lookProg.program != 0) {
+                val fb = fboFor(out)
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fb[0])
+                GLES20.glViewport(0, 0, out.size.width, out.size.height)
+                draw(holder, out, overlays = false)
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+                GLES20.glViewport(0, 0, out.size.width, out.size.height)
+                drawLook(out, fb[1], lk)
+            } else {
+                GLES20.glViewport(0, 0, out.size.width, out.size.height)
+                draw(holder, out)
+            }
             EGLExt.eglPresentationTimeANDROID(display, egl, timestamp)
             EGL14.eglSwapBuffers(display, egl)
         }
@@ -411,7 +433,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
     private fun prepareBackground() {
         if (state.bgMode == 0) {
             if (bgPlayer != null) releaseBgVideo()
-            return
+            if (!state.maskNeeded) return
         }
         if (localMaskGen != state.maskGen) {
             localMaskGen = state.maskGen
@@ -496,7 +518,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
     private fun maybeSegment(holder: Input) {
         val now = android.os.SystemClock.uptimeMillis()
         val segFn = state.segmenter
-        val wantSeg = segFn != null && state.bgMode != 0 && now - state.maskTime >= 66 && !state.segBusy.get()
+        val wantSeg = segFn != null && (state.bgMode != 0 || state.maskNeeded) && now - state.maskTime >= 66 && !state.segBusy.get()
         val faceFn = state.faceDetector
         val wantFace = faceFn != null && state.faceEnabled && now - state.faceTime >= 50 && !state.faceBusy.get()
         if (!wantSeg && !wantFace) return
@@ -584,7 +606,76 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         segW = w; segH = h
     }
 
-    private fun draw(holder: Input, out: SurfaceOutput) {
+    // ------------------------------------------------------------------
+    // Looks: zweiter Durchgang über das fertige Bild
+    // ------------------------------------------------------------------
+
+    private val lookProg = LookProgram()
+    /** je Ausgabe: Framebuffer, Textur, Breite, Höhe */
+    private val lookFbos = HashMap<SurfaceOutput, IntArray>()
+
+    private fun fboFor(out: SurfaceOutput): IntArray {
+        val w = out.size.width; val h = out.size.height
+        lookFbos[out]?.let { if (it[2] == w && it[3] == h) return it
+            GLES20.glDeleteFramebuffers(1, intArrayOf(it[0]), 0); GLES20.glDeleteTextures(1, intArrayOf(it[1]), 0) }
+        val tex = Looks.tex2D()
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+        val f = IntArray(1); GLES20.glGenFramebuffers(1, f, 0)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, f[0])
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, tex, 0)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        return intArrayOf(f[0], tex, w, h).also { lookFbos[out] = it }
+    }
+
+    // Werte des letzten draw() für Logo/Bauchbinde (Overlay-Durchgang nach dem Look)
+    private var ovShow = false
+    private val ovRect = FloatArray(4)
+    private var ovAlpha = 1f
+    private var ovFix = 0
+    private var ovLa = 0f
+    private val ovLowerRect = FloatArray(4)
+
+    /** Umkehrung von dih() */
+    private fun dihInv(x: Float, y: Float, k: Int): FloatArray {
+        var a = x; var b = y
+        repeat(k % 4) { val t = a; a = b; b = 1f - t }
+        if (k >= 4) a = 1f - a
+        return floatArrayOf(a, b)
+    }
+
+    private fun drawLook(out: SurfaceOutput, sceneTex: Int, p: Looks.Params) {
+        val rot = ((rotationDegrees % 360) + 360) % 360
+        val mirrored = if (burnLogo) ((isFront && frontMirror) != videoFlip) else (isFront && frontMirror)
+        val gpuMirror = burnLogo && ((isFront && frontMirror) != videoFlip)
+        val k = if (isFront) state.upRotFront else state.upRotBack
+        val mf = state.maskFix
+        // Ausgabe-uv → aufrechtes Bild (am Bildinhalt ausgerichtet wie Maske/Gesichter)
+        fun tAt(u: Float, v: Float): FloatArray {
+            val up = uprightAt(if (gpuMirror) 1f - u else u, v, rot)
+            val m = dih(up[0], up[1], mf)
+            return dih(m[0], m[1], k)
+        }
+        val c = arrayOf(tAt(0f, 0f), tAt(1f, 0f), tAt(0f, 1f), tAt(1f, 1f))
+        val minX = c.minOf { it[0] }; val maxX = c.maxOf { it[0] }
+        val minY = c.minOf { it[1] }; val maxY = c.maxOf { it[1] }
+        val rx = (maxX - minX).coerceAtLeast(1e-4f); val ry = (maxY - minY).coerceAtLeast(1e-4f)
+        fun n(t: FloatArray) = floatArrayOf((t[0] - minX) / rx, (t[1] - minY) / ry)
+        val n00 = n(c[0]); val n10 = n(c[1]); val n01 = n(c[2])
+        val a = floatArrayOf(n10[0] - n00[0], n10[1] - n00[1], n01[0] - n00[0], n01[1] - n00[1])
+        val alongU = abs(a[0]) > 0.5f
+        val size = if (alongU) floatArrayOf(out.size.width.toFloat(), out.size.height.toFloat())
+                   else floatArrayOf(out.size.height.toFloat(), out.size.width.toFloat())
+        // aufrechtes Bild t → Masken-Koordinate
+        fun mAt(tx: Float, ty: Float): FloatArray { val tt = floatArrayOf(minX + tx * rx, minY + ty * ry); return dihInv(tt[0], tt[1], k) }
+        val m00 = mAt(0f, 0f); val m10 = mAt(1f, 0f); val m01 = mAt(0f, 1f)
+        val ma = floatArrayOf(m10[0] - m00[0], m10[1] - m00[1], m01[0] - m00[0], m01[1] - m00[1])
+        val time = (android.os.SystemClock.uptimeMillis() % 1_000_000L) / 1000f
+        val maskOn = p.needsMask && localMaskGen >= 0 && state.mask != null
+        lookProg.draw(sceneTex, p, a, n00, size, time, mirrored != state.bubbleFlipFix, maskTex, maskOn, ma, m00)
+        lookProg.drawOverlay(logoTex, ovShow, ovRect, ovAlpha, ovFix, lowerTex, ovLa, ovLowerRect)
+    }
+
+    private fun draw(holder: Input, out: SurfaceOutput, overlays: Boolean = true) {
         GLES20.glUseProgram(program)
 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -687,7 +778,8 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         GLES20.glUniform1f(uWantMirror, if (isVideo && mirrorVideo) 1f else 0f)
 
         val show = isVideo && logoEnabled && hasLogo
-        GLES20.glUniform1f(uHasLogo, if (show) 1f else 0f)
+        GLES20.glUniform1f(uHasLogo, if (show && overlays) 1f else 0f)
+        ovShow = show; ovFix = fix
         if (show) {
             // Seitenverhältnis in echten Pixeln der Ausgabe, im korrigierten (angezeigten) Bild
             val d00 = dih(0f, 1f, fix)
@@ -700,11 +792,13 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
             val h = w * logoAspect * upright
             GLES20.glUniform4f(uRect, logoCx - w / 2f, logoCy - h / 2f, w, h)
             GLES20.glUniform1f(uAlpha, logoAlpha)
+            ovRect[0] = logoCx - w / 2f; ovRect[1] = logoCy - h / 2f; ovRect[2] = w; ovRect[3] = h; ovAlpha = logoAlpha
         }
 
         // #6 Bauchbinde (nur Video, nur in den ersten Sekunden der Aufnahme)
         val la = if (burnLogo && hasLower) LowerThird.alphaNow(state.lowerStartMs, state.lowerDurationMs) else 0f
-        GLES20.glUniform1f(uLowerAlpha, la)
+        GLES20.glUniform1f(uLowerAlpha, if (overlays) la else 0f)
+        ovLa = la
         GLES20.glUniform1f(uZebra, if (!burnLogo && state.zebra) 1f else 0f)
         GLES20.glUniform1f(uPeak, if (!burnLogo && state.peaking) 1f else 0f)
         GLES20.glUniform2f(uTexel, 1f / holder.w, 1f / holder.h)
@@ -713,6 +807,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
             val w = state.lowerW
             val h = w * lowerAspect * upright
             GLES20.glUniform4f(uLowerRect, state.lowerX, state.lowerY - h, w, h)
+            ovLowerRect[0] = state.lowerX; ovLowerRect[1] = state.lowerY - h; ovLowerRect[2] = w; ovLowerRect[3] = h
         }
 
         GLES20.glEnableVertexAttribArray(aPos)
@@ -857,6 +952,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         uploadTransparentPixel()
         bgVidTex = createOesTexture()
         segProgram = buildProgram(VERTEX_SHADER, SEG_SHADER)
+        if (!lookProg.init()) Log.w(TAG, "Looks nicht verfügbar (Shader)")
         glReady = program != 0
     }
 

@@ -199,6 +199,24 @@ class Settings(ctx: Context) {
         get() = p.getString("bgVideoName", "") ?: ""
         set(v) = p.edit().putString("bgVideoName", v).apply()
     val bgModeNow: Int get() = if (bgEnabled) bgType else 0
+    // ---- Looks (global, eigenes Menü) ----
+    var lookEnabled: Boolean
+        get() = bool("lookEnabled", false)
+        set(v) = p.edit().putBoolean("lookEnabled", v).apply()
+    var lookId: Int
+        get() = int("lookId", 1)
+        set(v) = p.edit().putInt("lookId", v).apply()
+    fun lookStrength(id: Int, def: Float): Float = p.getFloat("lookStr_$id", def)
+    fun setLookStrength(id: Int, v: Float) { p.edit().putFloat("lookStr_$id", v).apply() }
+    /** Bausteine als Bitmaske (-1 = Standard des Looks) */
+    fun lookPartsMask(id: Int): Int = p.getInt("lookParts_$id", -1)
+    fun setLookPartsMask(id: Int, v: Int) { p.edit().putInt("lookParts_$id", v).apply() }
+    fun lookSound(id: Int, def: Int): Int = p.getInt("lookSound_$id", def)
+    fun setLookSound(id: Int, v: Int) { p.edit().putInt("lookSound_$id", v).apply() }
+    var lookVolume: Int
+        get() = int("lookVolume", 1)
+        set(v) = p.edit().putInt("lookVolume", v).apply()
+
     // ---- Gesichts-Effekte (global, eigenes Menü) ----
     var faceEnabled: Boolean
         get() = bool("faceEnabled", false)

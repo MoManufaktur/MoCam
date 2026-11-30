@@ -54,7 +54,10 @@ class PostProcessor(private val ctx: Context) {
         val lowerName: String = "",
         val lowerTitle: String = "",
         val lowerStyle: LowerThirdStyle? = null,
-        val lowerSec: Int = 5
+        val lowerSec: Int = 5,
+        /** Look-Geräusch aus assets/sfx (z. B. Projektor), läuft in Schleife unter dem Video */
+        val sfx: String? = null,
+        val sfxVol: Float = 0.7f
     )
 
     /** Status-Meldungen für die Anzeige (läuft auf dem Hauptthread). */
@@ -156,7 +159,7 @@ class PostProcessor(private val ctx: Context) {
             main.post { onDone?.invoke(null, "Keine Sprache erkannt – keine Untertitel") }
         }
         val lowerOverlay = buildLowerOverlay(job)
-        if (!burn && lowerOverlay == null && job.intro == null && job.outro == null) {
+        if (!burn && lowerOverlay == null && job.intro == null && job.outro == null && job.sfx == null) {
             // Nichts am Video zu ändern – ggf. nur die .srt-Datei neben das Original legen
             if (srt) bg.execute {
                 val ok = try { saveSrt(displayName(job.input), job.folder, toSrt(captions)) } catch (t: Throwable) {
@@ -188,7 +191,20 @@ class PostProcessor(private val ctx: Context) {
 
         job.outro?.let { items += clipItem(it, job.outroImageSec, fit) }
 
-        val composition = Composition.Builder(EditedMediaItemSequence.Builder(items).build())
+        val sequences = mutableListOf(EditedMediaItemSequence.Builder(items).build())
+        job.sfx?.let { name ->
+            // Geräusch als zweite Tonspur, in Schleife – wird mit dem Originalton gemischt
+            val vol = androidx.media3.common.audio.ChannelMixingAudioProcessor().apply {
+                putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.create(1, 1).scaleBy(job.sfxVol))
+                putChannelMixingMatrix(androidx.media3.common.audio.ChannelMixingMatrix.create(2, 2).scaleBy(job.sfxVol))
+            }
+            val fx = EditedMediaItem.Builder(MediaItem.fromUri("asset:///sfx/$name"))
+                .setRemoveVideo(true)
+                .setEffects(Effects(listOf(vol), emptyList()))
+                .build()
+            sequences += EditedMediaItemSequence(listOf(fx), true)
+        }
+        val composition = Composition.Builder(sequences)
             .experimentalSetForceAudioTrack(true)
             .build()
 

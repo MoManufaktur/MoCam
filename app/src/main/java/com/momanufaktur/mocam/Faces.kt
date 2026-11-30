@@ -121,14 +121,15 @@ object Faces {
     fun init(ctx: Context) {
         appCtx = ctx.applicationContext
         val p = appCtx.getSharedPreferences("mocam", Context.MODE_PRIVATE)
-        rotK[0] = p.getInt("faceRotB", 0); rotK[1] = p.getInt("faceRotF", 0)
+        rotK[0] = p.getInt("faceRotB", 0); rotK[1] = p.getInt("faceRotF", 3)
     }
 
     /**
      * Drehung (Vierteldrehungen im Uhrzeigersinn) vom Erkennungsbild ins aufrechte Bild, je Kamera
      * (0 = Rück, 1 = Front). Wird automatisch am Gesicht gelernt (Augen oben, Mund unten).
      */
-    private val rotK = IntArray(2)
+    private val rotK = intArrayOf(0, 3)
+    fun rotFor(front: Boolean) = rotK[if (front) 1 else 0]
     private var rotVote = 0
     private var rotVotes = 0
 
@@ -481,6 +482,7 @@ object Faces {
                     drawFace(c, g, list, now, null)
                 }
                 state.faceRot = k
+                state.upRotBack = rotK[0]; state.upRotFront = rotK[1]
                 state.faceLayer = layer
                 state.faceLayerGen++
                 state.faceLayerOn = list.isNotEmpty()
