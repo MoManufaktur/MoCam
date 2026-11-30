@@ -87,6 +87,23 @@ class FxState {
     val segBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     /** Segmentierung (ML Kit), von der App gesetzt: Bild rein, Maske über Callback zurück (null = Fehler). */
     @Volatile var segmenter: ((android.graphics.Bitmap, (ByteBuffer?, Int, Int) -> Unit) -> Unit)? = null
+
+    // ---- Gesichts-Effekte (Objekte + Sprechblase), gleiches Koordinatensystem wie die Maske ----
+    @Volatile var faceEnabled = false
+    /** Erkennung: bekommt ein aufrechtes Bild (gehört danach ihr), setzt faceBusy zurück. */
+    @Volatile var faceDetector: ((android.graphics.Bitmap) -> Unit)? = null
+    val faceBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile var faceTime = 0L
+    @Volatile var faceLayer: android.graphics.Bitmap? = null
+    @Volatile var faceLayerGen = 0
+    @Volatile var faceLayerOn = false
+    @Volatile var bubbleBmp: android.graphics.Bitmap? = null
+    @Volatile var bubbleGen = 0
+    @Volatile var bubbleOn = false
+    /** x, y, Breite, Höhe (0..1) im aufrechten Erkennungsbild */
+    @Volatile var bubbleRect = floatArrayOf(0f, 0f, 0f, 0f)
+    /** Sprechblasen-Text zusätzlich spiegeln (falls er auf einem Gerät verkehrt herum steht) */
+    @Volatile var bubbleFlipFix = false
 }
 
 /**
@@ -142,6 +159,16 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
     private var uBgScale = 0
     private var uBlurR = 0
     private var maskTex = 0
+    private var faceTex = 0
+    private var bubbleTex = 0
+    private var localFaceGen = -1
+    private var localBubbleGen = -1
+    private var uFace = 0
+    private var uFaceTex = 0
+    private var uBubOn = 0
+    private var uBubTex = 0
+    private var uBub = 0
+    private var uBubFlip = 0
     private var bgImgTex = 0
     private var bgVidTex = 0
     private var localMaskGen = -1
@@ -361,6 +388,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         }
 
         prepareBackground()
+        prepareFace()
         for ((out, egl) in outputs) {
             if (!EGL14.eglMakeCurrent(display, egl, egl, context)) continue
             out.updateTransformMatrix(addMatrix, identity)
@@ -412,6 +440,27 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         } else if (bgPlayer != null) releaseBgVideo()
     }
 
+    /** Objekt-Ebene und Sprechblase bei Änderung hochladen (GL-Thread, Pbuffer aktiv). */
+    private fun prepareFace() {
+        if (!state.faceEnabled) return
+        if (localFaceGen != state.faceLayerGen) {
+            localFaceGen = state.faceLayerGen
+            val b = state.faceLayer
+            if (b != null && !b.isRecycled) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, faceTex)
+                try { GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0) } catch (_: Exception) { }
+            }
+        }
+        if (localBubbleGen != state.bubbleGen) {
+            localBubbleGen = state.bubbleGen
+            val b = state.bubbleBmp
+            if (b != null && !b.isRecycled) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bubbleTex)
+                try { GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, b, 0) } catch (_: Exception) { }
+            }
+        }
+    }
+
     private fun startBgVideo(path: String) {
         try {
             val st = SurfaceTexture(bgVidTex)
@@ -442,15 +491,20 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
      * erzeugen. Der Prozessor, der gerade läuft, übernimmt das (Vorschau oder Video).
      */
     private fun maybeSegment(holder: Input) {
-        val seg = state.segmenter ?: return
-        if (state.bgMode == 0) return
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - state.maskTime < 66) return
-        if (!state.segBusy.compareAndSet(false, true)) return
+        val segFn = state.segmenter
+        val wantSeg = segFn != null && state.bgMode != 0 && now - state.maskTime >= 66 && !state.segBusy.get()
+        val faceFn = state.faceDetector
+        val wantFace = faceFn != null && state.faceEnabled && now - state.faceTime >= 50 && !state.faceBusy.get()
+        if (!wantSeg && !wantFace) return
+        val doSeg = wantSeg && state.segBusy.compareAndSet(false, true)
+        val doFace = wantFace && state.faceBusy.compareAndSet(false, true)
+        if (!doSeg && !doFace) return
         makeCurrentPbuffer()
         val rot = ((rotationDegrees % 360) + 360) % 360
         val portrait = (rot == 90 || rot == 270) == (holder.w >= holder.h)
-        val long = 256
+        // Gesichter brauchen mehr Auflösung als die Personen-Maske
+        val long = if (state.faceEnabled) 512 else 256
         val shortSide = (long * minOf(holder.w, holder.h).toFloat() / maxOf(holder.w, holder.h)).toInt().coerceAtLeast(16)
         val w = if (portrait) shortSide else long
         val h = if (portrait) long else shortSide
@@ -482,8 +536,19 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         val upright = android.graphics.Bitmap.createBitmap(bmp, 0, 0, w, h,
             android.graphics.Matrix().apply { postScale(1f, -1f) }, false)
         bmp.recycle()
+        if (doFace) {
+            val forFace = if (doSeg) upright.copy(android.graphics.Bitmap.Config.ARGB_8888, false) else upright
+            try { faceFn!!(forFace) } catch (e: Exception) { state.faceBusy.set(false) }
+        }
+        if (!doSeg) return
+        val seg = segFn!!
+        val segImg = if (long > 256) {
+            val s = android.graphics.Bitmap.createScaledBitmap(upright, maxOf(16, w / 2), maxOf(16, h / 2), true)
+            upright.recycle()
+            s
+        } else upright
         try {
-            seg(upright) { m, mw, mh ->
+            seg(segImg) { m, mw, mh ->
                 if (m != null) {
                     state.mask = m; state.maskW = mw; state.maskH = mh; state.maskGen++
                 }
@@ -545,7 +610,24 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         GLES20.glActiveTexture(GLES20.GL_TEXTURE5)
         GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, bgVidTex)
         GLES20.glUniform1i(uBgVid, 5)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE6)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, faceTex)
+        GLES20.glUniform1i(uFaceTex, 6)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE7)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bubbleTex)
+        GLES20.glUniform1i(uBubTex, 7)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        val faceOn = state.faceEnabled && state.faceLayerOn && localFaceGen >= 0
+        GLES20.glUniform1f(uFace, if (faceOn) 1f else 0f)
+        val bubOn = state.faceEnabled && state.bubbleOn && localBubbleGen >= 0
+        GLES20.glUniform1f(uBubOn, if (bubOn) 1f else 0f)
+        if (bubOn) {
+            val r = state.bubbleRect
+            GLES20.glUniform4f(uBub, r[0], r[1], r[2].coerceAtLeast(1e-4f), r[3].coerceAtLeast(1e-4f))
+            // Ausgabe gespiegelt? Vorschau: Bildschirm-Spiegel der App; Video: eingebrannter Spiegel
+            val outMirrored = if (burnLogo) ((isFront && frontMirror) != videoFlip) else (isFront && frontMirror)
+            GLES20.glUniform1f(uBubFlip, if (outMirrored != state.bubbleFlipFix) 1f else 0f)
+        }
         val effMode = when {
             bgMode == 2 && state.bgImage == null -> 0
             bgMode == 3 && bgPlayer == null -> 0
@@ -751,6 +833,16 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         uBgVidTex = GLES20.glGetUniformLocation(program, "uBgVidTex")
         uBgScale = GLES20.glGetUniformLocation(program, "uBgScale")
         uBlurR = GLES20.glGetUniformLocation(program, "uBlurR")
+        uFace = GLES20.glGetUniformLocation(program, "uFace")
+        uFaceTex = GLES20.glGetUniformLocation(program, "uFaceTex")
+        uBubOn = GLES20.glGetUniformLocation(program, "uBubOn")
+        uBubTex = GLES20.glGetUniformLocation(program, "uBubTex")
+        uBub = GLES20.glGetUniformLocation(program, "uBub")
+        uBubFlip = GLES20.glGetUniformLocation(program, "uBubFlip")
+        faceTex = newTex2D()
+        uploadTransparentPixel()
+        bubbleTex = newTex2D()
+        uploadTransparentPixel()
         maskTex = newTex2D()
         // Startwert: überall „Person“ → Bild bleibt unverändert, bis die erste Maske da ist
         val white = ByteBuffer.allocateDirect(1).order(ByteOrder.nativeOrder()).put(0, 255.toByte())
@@ -915,6 +1007,12 @@ uniform samplerExternalOES uBgVid;
 uniform mat4 uBgVidTex;
 uniform vec2 uBgScale;
 uniform float uBlurR;
+uniform float uFace;
+uniform sampler2D uFaceTex;
+uniform float uBubOn;
+uniform sampler2D uBubTex;
+uniform vec4 uBub;
+uniform float uBubFlip;
 
 // Sensor-Koordinate -> aufrechtes Bild (auf dem Mate 20 Pro ermittelt)
 vec2 toUpright(vec2 s) {
@@ -984,6 +1082,22 @@ void main() {
             else bg = texture2D(uBgVid, (uBgVidTex * vec4(bu.x, 1.0 - bu.y, 0.0, 1.0)).xy).rgb;
         }
         c = mix(bg, c, m);
+    }
+    // Gesichts-Effekte: Objekt-Ebene und Sprechblase im Koordinatensystem der Erkennung
+    if (uFace > 0.5 || uBubOn > 0.5) {
+        vec2 mm = dih(toUpright(sCam), uMaskFix);
+        if (uFace > 0.5 && mm.x >= 0.0 && mm.x <= 1.0 && mm.y >= 0.0 && mm.y <= 1.0) {
+            vec4 s = texture2D(uFaceTex, mm);
+            c = c * (1.0 - s.a) + s.rgb;
+        }
+        if (uBubOn > 0.5) {
+            vec2 bu = (mm - uBub.xy) / uBub.zw;
+            if (bu.x >= 0.0 && bu.x <= 1.0 && bu.y >= 0.0 && bu.y <= 1.0) {
+                bu.y = bu.y * 0.5 + (uBubFlip > 0.5 ? 0.5 : 0.0);
+                vec4 b = texture2D(uBubTex, bu);
+                c = c * (1.0 - b.a) + b.rgb;
+            }
+        }
     }
     // #3 Fokus-Peaking: scharfe Kanten rot markieren (nur Anzeige)
     if (uPeak > 0.5) {

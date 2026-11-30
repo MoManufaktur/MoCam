@@ -199,6 +199,23 @@ class Settings(ctx: Context) {
         get() = p.getString("bgVideoName", "") ?: ""
         set(v) = p.edit().putString("bgVideoName", v).apply()
     val bgModeNow: Int get() = if (bgEnabled) bgType else 0
+    // ---- Gesichts-Effekte (global, eigenes Menü) ----
+    var faceEnabled: Boolean
+        get() = bool("faceEnabled", false)
+        set(v) = p.edit().putBoolean("faceEnabled", v).apply()
+    var faceItems: String
+        get() = p.getString("faceItems", "[]") ?: "[]"
+        set(v) = p.edit().putString("faceItems", v).apply()
+    var faceBubble: String
+        get() = p.getString("faceBubble", "") ?: ""
+        set(v) = p.edit().putString("faceBubble", v).apply()
+    var faceOwn: String
+        get() = p.getString("faceOwn", "[]") ?: "[]"
+        set(v) = p.edit().putString("faceOwn", v).apply()
+    var faceBubbleFlip: Boolean
+        get() = bool("faceBubbleFlip", false)
+        set(v) = p.edit().putBoolean("faceBubbleFlip", v).apply()
+
     /** Erkennung: "mlkit" (eingebaut, schnell) oder "mediapipe" (genauer, Modell wird geladen) */
     var bgEngine: String
         get() = p.getString("bgEngine", "mlkit") ?: "mlkit"

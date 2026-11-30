@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnZebra: TextView
     private lateinit var btnPro: TextView
     private lateinit var btnBackground: TextView
+    private lateinit var btnFace: TextView
     private lateinit var btnLight: TextView
     private lateinit var btnInterval: TextView
     private lateinit var btnBracket: TextView
@@ -445,6 +446,9 @@ class MainActivity : AppCompatActivity() {
         btnPrompter = findViewById(R.id.btnPrompter)
         btnBackground = findViewById(R.id.btnBackground)
         btnBackground.setOnClickListener { setBackgroundEnabled(!settings.bgEnabled) }
+        btnFace = findViewById(R.id.btnFace)
+        btnFace.setOnClickListener { setFaceEnabled(!settings.faceEnabled) }
+        btnFace.setOnLongClickListener { editorReturnToSettings = false; openFaceEditor(); true }
         prompterBox = findViewById(R.id.prompterBox)
         prompterView = findViewById(R.id.prompterView)
         prompterSpeed = findViewById(R.id.prompterSpeed)
@@ -730,6 +734,12 @@ class MainActivity : AppCompatActivity() {
         Background.init(this, settings.bgEngine)
         fxState.segmenter = Background.liveSegmenter()
         applyBackground()
+        Faces.init(this)
+        Faces.own = Faces.ownFromJson(this, settings.faceOwn)
+        Faces.items = Faces.itemsFromJson(settings.faceItems)
+        Faces.bubble = Faces.bubbleFromJson(settings.faceBubble)
+        fxState.faceDetector = { b -> Faces.processLive(b, fxState) }
+        applyFace()
         updateUi()
     }
 
@@ -1069,6 +1079,15 @@ class MainActivity : AppCompatActivity() {
                 (if (settings.bgEngine == Background.ENGINE_MEDIAPIPE) " · MediaPipe" else " · ML Kit"),
             QuickToggle({ settings.bgEnabled }, ::setBackgroundEnabled)) {
             openBackgroundEditor()
+        }
+
+        // Gesichts-Effekte
+        entry("🥸 Gesichts-Effekte", (if (settings.faceEnabled) "An · " else "Aus · ") +
+            (if (Faces.items.isEmpty()) "keine Objekte" else "${Faces.items.size} Objekt" + (if (Faces.items.size > 1) "e" else "")) +
+            (if (Faces.bubble.on) " · Sprechblase" else "") +
+            (if (Faces.modelReady(this)) "" else " · Modell fehlt"),
+            QuickToggle({ settings.faceEnabled }, ::setFaceEnabled)) {
+            openFaceEditor()
         }
 
         // 3. Mikrofon
@@ -1539,6 +1558,234 @@ class MainActivity : AppCompatActivity() {
                 updateUi()
                 if (editorPanel.visibility == View.VISIBLE) openBackgroundEditor()
             }
+        }
+    }
+
+    // =====================================================================
+    // Gesichts-Effekte
+    // =====================================================================
+
+    private fun setFaceEnabled(on: Boolean) {
+        settings.faceEnabled = on
+        if (on && !effectActive) toast("Gesichts-Effekte werden in diesem Modus nicht unterstützt")
+        if (on && !Faces.modelReady(this)) downloadFaceModel()
+        if (on && Faces.items.isEmpty() && !Faces.bubble.on) toast("Noch keine Objekte gewählt – lange auf 🥸 drücken")
+        applyFace()
+        updateUi()
+    }
+
+    private fun applyFace() {
+        fxState.bubbleFlipFix = settings.faceBubbleFlip
+        val on = settings.faceEnabled && Faces.modelReady(this)
+        fxState.faceEnabled = on
+        if (!on) { fxState.faceLayerOn = false; fxState.bubbleOn = false }
+    }
+
+    private fun saveFace() {
+        settings.faceItems = Faces.itemsToJson(Faces.items)
+        settings.faceBubble = Faces.bubbleToJson(Faces.bubble)
+        settings.faceOwn = Faces.ownToJson(Faces.own)
+    }
+
+    private var faceDownloading = false
+    private fun downloadFaceModel() {
+        if (faceDownloading) return
+        faceDownloading = true
+        toast("Gesichtserkennung wird geladen (ca. 4 MB) …")
+        bg.execute {
+            val ok = try { Faces.downloadModel(this) { }; true } catch (e: Exception) { Log.w(TAG, "Face-Download", e); false }
+            runOnUiThread {
+                faceDownloading = false
+                Faces.resetModel()
+                toast(if (ok) "✓ Gesichtserkennung bereit" else "Download fehlgeschlagen – Internet prüfen")
+                applyFace(); updateUi()
+                if (editorPanel.visibility == View.VISIBLE && faceEditorOpen) openFaceEditor()
+            }
+        }
+    }
+
+    private val pickOwnSticker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) importOwnSticker(uri)
+    }
+
+    private fun importOwnSticker(uri: Uri) {
+        val names = Anchor.values().map { it.label }.toTypedArray()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Wo soll das Bild sitzen?")
+            .setItems(names) { _, i ->
+                val anchor = Anchor.values()[i]
+                bg.execute {
+                    val id = "own_${System.currentTimeMillis()}"
+                    val f = File(Faces.ownDir(this), "$id.png")
+                    val ok = try {
+                        val b = contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+                            ?: throw IllegalStateException()
+                        val s = minOf(1f, 768f / maxOf(b.width, b.height))
+                        val sc = if (s < 1f) android.graphics.Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true) else b
+                        f.outputStream().use { sc.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                        true
+                    } catch (e: Exception) { false }
+                    runOnUiThread {
+                        if (!ok) { toast("Bild konnte nicht geladen werden"); return@runOnUiThread }
+                        val def = Faces.ownDef(id, "Eigenes ${Faces.own.size + 1}", f, anchor)
+                        Faces.own = Faces.own + def
+                        Faces.items = Faces.items + FaceItem(id)
+                        faceSelected = id
+                        saveFace()
+                        toast("Hinzugefügt – am besten ein PNG mit durchsichtigem Hintergrund")
+                        openFaceEditor()
+                    }
+                }
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    private var faceSelected: String? = null
+    private var faceGroup = 0
+    private var faceEditorOpen = false
+
+    private fun stickerThumb(def: StickerDef, selected: Boolean, onClick: () -> Unit, onLong: (() -> Unit)? = null): View {
+        val iv = android.widget.ImageView(this).apply {
+            Faces.thumb(def, dp(52))?.let { setImageBitmap(it) }
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setBackgroundResource(if (selected) R.drawable.chip_bg_selected else R.drawable.chip_bg)
+            contentDescription = def.name
+            setOnClickListener { onClick() }
+            if (onLong != null) setOnLongClickListener { onLong(); true }
+        }
+        return iv
+    }
+
+    private fun openFaceEditor() {
+        faceEditorOpen = true
+        openEditor("🥸 Gesichts-Effekte") {
+            editorContent.addView(uiText(
+                "Objekte sitzen live auf deinem Gesicht – in Vorschau, Video und Foto. Am besten mit der Frontkamera, " +
+                    "Gesicht gut beleuchtet. Lange auf 🥸 oben drücken öffnet dieses Menü.", 12f, Color.argb(200, 255, 255, 255)))
+            editorContent.addView(SwitchCompat(this).apply {
+                text = "Gesichts-Effekte an"
+                setTextColor(Color.WHITE)
+                isChecked = settings.faceEnabled
+                setOnCheckedChangeListener { _, c -> setFaceEnabled(c); openFaceEditor() }
+            })
+            if (!Faces.modelReady(this)) {
+                editorContent.addView(uiText("Die Gesichtserkennung (ca. 4 MB) wird einmalig geladen.", 12f, Color.argb(200, 255, 220, 120)))
+                editorContent.addView(uiChip(if (faceDownloading) "⏳ Wird geladen …" else "⬇ Gesichtserkennung laden") { downloadFaceModel() }, wrapLp(0))
+            }
+
+            // ---- aktive Objekte ----
+            uiSection("Aktiv (${Faces.items.size})")
+            if (Faces.items.isEmpty()) editorContent.addView(uiText("Noch nichts gewählt – unten ein Objekt antippen.", 12f, Color.argb(170, 255, 255, 255)))
+            val active = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            Faces.items.forEach { it ->
+                val def = Faces.def(it.id) ?: return@forEach
+                active.addView(stickerThumb(def, it.id == faceSelected, { faceSelected = if (faceSelected == it.id) null else it.id; openFaceEditor() }),
+                    LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(6); topMargin = dp(4) })
+            }
+            if (Faces.items.isNotEmpty()) editorContent.addView(android.widget.HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false; addView(active) })
+            val sel = Faces.items.firstOrNull { it.id == faceSelected }
+            if (sel != null) {
+                val def = Faces.def(sel.id)
+                editorContent.addView(uiText("${def?.name ?: "Objekt"} · sitzt an: ${def?.anchor?.label ?: "-"}", 13f, Color.WHITE, true)
+                    .apply { setPadding(0, dp(8), 0, 0) })
+                uiSlider("Größe", 0.4f, 2.5f, sel.scale) { v -> sel.scale = v; saveFace() }
+                uiSlider("Höhe", -0.6f, 0.6f, sel.dy) { v -> sel.dy = v; saveFace() }
+                uiSlider("Seitlich", -0.6f, 0.6f, sel.dx) { v -> sel.dx = v; saveFace() }
+                editorContent.addView(uiText("Erscheint bei", 12f, Color.argb(200, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) })
+                uiChoice(Faces.TRIGGERS, sel.trigger) { i -> sel.trigger = i; saveFace() }
+                val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                row.addView(uiChip("↺ Zurücksetzen") { sel.scale = 1f; sel.dx = 0f; sel.dy = 0f; saveFace(); openFaceEditor() }, wrapLp())
+                row.addView(uiChip("✕ Entfernen") {
+                    Faces.items = Faces.items.filter { it !== sel }; faceSelected = null; saveFace(); openFaceEditor()
+                }, wrapLp(0))
+                editorContent.addView(row)
+            } else if (Faces.items.isNotEmpty()) {
+                editorContent.addView(uiText("Antippen zum Anpassen (Größe, Position, Mimik-Auslöser).", 11f, Color.argb(170, 255, 255, 255)))
+            }
+
+            // ---- Sammlung ----
+            uiSection("Hinzufügen")
+            uiChoice(Faces.GROUPS, faceGroup) { i -> faceGroup = i; openFaceEditor() }
+            val defs = Faces.catalog().filter { it.group == faceGroup }
+            val grid = android.widget.GridLayout(this).apply { columnCount = 5 }
+            defs.forEach { d ->
+                val isOn = Faces.items.any { it.id == d.id }
+                grid.addView(stickerThumb(d, isOn, {
+                    if (isOn) {
+                        Faces.items = Faces.items.filter { it.id != d.id }
+                        if (faceSelected == d.id) faceSelected = null
+                    } else {
+                        Faces.items = Faces.items + FaceItem(d.id); faceSelected = d.id
+                        if (!settings.faceEnabled) setFaceEnabled(true)
+                    }
+                    saveFace(); openFaceEditor()
+                }, if (d.group == 2) ({
+                    MaterialAlertDialogBuilder(this).setTitle("„${d.name}“ löschen?")
+                        .setPositiveButton("Löschen") { _, _ ->
+                            Faces.items = Faces.items.filter { it.id != d.id }
+                            Faces.own = Faces.own.filter { it.id != d.id }
+                            Faces.forget(d.id)
+                            d.file?.let { File(it).delete() }
+                            saveFace(); openFaceEditor()
+                        }.setNegativeButton("Abbrechen", null).show()
+                }) else null), android.widget.GridLayout.LayoutParams().apply {
+                    width = dp(60); height = dp(60); setMargins(dp(3), dp(3), dp(3), dp(3))
+                })
+            }
+            editorContent.addView(grid)
+            if (faceGroup == 2) {
+                editorContent.addView(uiChip("＋ Eigenes Bild (PNG) …") { pickOwnSticker.launch("image/*") }, wrapLp(0))
+                editorContent.addView(uiText("Tipp: PNG mit durchsichtigem Hintergrund, Objekt von vorn. Lange drücken = löschen.",
+                    11f, Color.argb(170, 255, 255, 255)))
+            } else if (faceGroup == 1) {
+                editorContent.addView(uiText("Emoji-Grafiken: Noto Emoji von Google (Apache 2.0)", 10f, Color.argb(130, 255, 255, 255)))
+            }
+            editorContent.addView(uiText("Antippen = an/aus. Mehrere gleichzeitig möglich, z. B. Hut + Brille.", 11f, Color.argb(170, 255, 255, 255)))
+
+            // ---- Sprechblase ----
+            uiSection("💬 Sprechblase")
+            val b = Faces.bubble
+            editorContent.addView(SwitchCompat(this).apply {
+                text = "Sprechblase zeigen"
+                setTextColor(Color.WHITE)
+                isChecked = b.on
+                setOnCheckedChangeListener { _, c ->
+                    b.on = c; saveFace()
+                    if (c && !settings.faceEnabled) setFaceEnabled(true)
+                    openFaceEditor()
+                }
+            })
+            if (b.on) {
+                editorContent.addView(EditText(this).apply {
+                    setText(b.text)
+                    hint = "Dein Text, z. B. „Moin!“"
+                    setTextColor(Color.WHITE)
+                    setHintTextColor(Color.GRAY)
+                    maxLines = 4
+                    addTextChangedListener(object : android.text.TextWatcher {
+                        override fun beforeTextChanged(a: CharSequence?, s: Int, c: Int, d: Int) {}
+                        override fun onTextChanged(a: CharSequence?, s: Int, c: Int, d: Int) {}
+                        override fun afterTextChanged(e: android.text.Editable?) { b.text = e?.toString() ?: ""; saveFace() }
+                    })
+                })
+                uiChoice(listOf("Rechts vom Kopf", "Links vom Kopf"), b.side) { i -> b.side = i; saveFace() }
+                uiSlider("Größe", 0.5f, 2.2f, b.size) { v -> b.size = v; saveFace() }
+                uiSlider("Höhe", -0.8f, 0.8f, b.dy) { v -> b.dy = v; saveFace() }
+                editorContent.addView(uiText("Erscheint bei", 12f, Color.argb(200, 255, 255, 255)).apply { setPadding(0, dp(4), 0, 0) })
+                uiChoice(Faces.TRIGGERS, b.trigger) { i -> b.trigger = i; saveFace() }
+                editorContent.addView(SwitchCompat(this).apply {
+                    text = "Text spiegeln (falls er verkehrt herum steht)"
+                    setTextColor(Color.WHITE)
+                    isChecked = settings.faceBubbleFlip
+                    setOnCheckedChangeListener { _, c -> settings.faceBubbleFlip = c; fxState.bubbleFlipFix = c }
+                })
+            }
+            editorContent.addView(uiText(
+                "Mimik-Auslöser: Das Objekt erscheint, sobald du lächelst, den Mund öffnest, die Augenbrauen hebst " +
+                    "oder zwinkerst – und bleibt noch 2 Sekunden.", 11f, Color.argb(170, 255, 255, 255)).apply { setPadding(0, dp(10), 0, 0) })
         }
     }
 
@@ -2123,7 +2370,8 @@ class MainActivity : AppCompatActivity() {
         // Fotomodus: Bauchbinde statisch ins Bild
         val lowerSt = settings.lowerStyle
         val lowerBmp = if (settings.lowerEnabled) LowerThird.render(settings.lowerName, settings.lowerTitle, lowerSt) else null
-        val needsProcessing = !filter.isIdentity || logo != null || mirror || photoFix != 0 || bgMode > 0 || lowerBmp != null
+        val faceFx = settings.faceEnabled && Faces.modelReady(this) && (Faces.items.isNotEmpty() || Faces.bubble.on)
+        val needsProcessing = !filter.isIdentity || logo != null || mirror || photoFix != 0 || bgMode > 0 || lowerBmp != null || faceFx
         val meta = ImageCapture.Metadata().apply { isReversedHorizontal = false }
 
         if (!quiet) flashScreen()
@@ -2157,7 +2405,12 @@ class MainActivity : AppCompatActivity() {
                     bg.execute {
                         val uri = try {
                             MediaStoreUtil.processAndSavePhoto(this@MainActivity, tmp, filter, logo, cx, cy, w, a, mirror, photoFix,
-                                post = if (bgMode > 0) { b -> Background.replaceInPhoto(this@MainActivity, b, bgMode, bgBlur) } else null,
+                                post = if (bgMode > 0 || faceFx) { b ->
+                                    var x = b
+                                    if (bgMode > 0) x = Background.replaceInPhoto(this@MainActivity, x, bgMode, bgBlur)
+                                    if (faceFx) x = Faces.applyToPhoto(x)
+                                    x
+                                } else null,
                                 lower = lowerBmp, lowerStyle = lowerSt)
                         } catch (t: Throwable) {
                             Log.e(TAG, "Fotoverarbeitung", t)
@@ -3083,6 +3336,7 @@ class MainActivity : AppCompatActivity() {
         overlay.lowerPinned = false
         overlay.subPreviewText = null
         projectEditorOpen = false
+        faceEditorOpen = false
         projectRefresh = null
         val back = editorReturn
         editorReturn = null
@@ -4636,6 +4890,7 @@ class MainActivity : AppCompatActivity() {
         // Frontkamera: 💡 Ringlicht (Display) · Rückkamera: 🔦 Kameralicht + ⚡ Blitz (nur Foto)
         btnLight.visibility = if (isFrontCam || hasTorch()) View.VISIBLE else View.GONE
         btnBackground.text = if (settings.bgEnabled) "🖼 Hintergrund an" else "🖼 Hintergrund aus"
+        btnFace.text = if (settings.faceEnabled) "🥸 Effekte an" else "🥸 Effekte aus"
         btnFlash.visibility = if (isFrontCam || videoMode) View.GONE else View.VISIBLE
         btnLight.text = if (isFrontCam) { if (lightMode) "💡 Licht an" else "💡 Licht" }
             else if (torchOn) "🔦 Licht an" else "🔦 Licht aus"

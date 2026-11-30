@@ -1,0 +1,2 @@
+Emoji-Grafiken: Noto Emoji (3D) von Google, https://github.com/googlefonts/noto-emoji
+Bilder unter Apache License 2.0 / Schriften unter SIL OFL 1.1 – siehe LICENSE-noto-emoji.txt
