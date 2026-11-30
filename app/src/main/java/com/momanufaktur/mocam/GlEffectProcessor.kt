@@ -104,6 +104,8 @@ class FxState {
     @Volatile var bubbleRect = floatArrayOf(0f, 0f, 0f, 0f)
     /** Sprechblasen-Text zusätzlich spiegeln (falls er auf einem Gerät verkehrt herum steht) */
     @Volatile var bubbleFlipFix = false
+    /** Vierteldrehungen vom Erkennungsbild in die aufrechte Objekt-Ebene (automatisch gelernt) */
+    @Volatile var faceRot = 0
 }
 
 /**
@@ -169,6 +171,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
     private var uBubTex = 0
     private var uBub = 0
     private var uBubFlip = 0
+    private var uFaceRot = 0
     private var bgImgTex = 0
     private var bgVidTex = 0
     private var localMaskGen = -1
@@ -619,6 +622,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         val faceOn = state.faceEnabled && state.faceLayerOn && localFaceGen >= 0
         GLES20.glUniform1f(uFace, if (faceOn) 1f else 0f)
+        GLES20.glUniform1f(uFaceRot, (state.faceRot % 4).toFloat())
         val bubOn = state.faceEnabled && state.bubbleOn && localBubbleGen >= 0
         GLES20.glUniform1f(uBubOn, if (bubOn) 1f else 0f)
         if (bubOn) {
@@ -839,6 +843,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         uBubTex = GLES20.glGetUniformLocation(program, "uBubTex")
         uBub = GLES20.glGetUniformLocation(program, "uBub")
         uBubFlip = GLES20.glGetUniformLocation(program, "uBubFlip")
+        uFaceRot = GLES20.glGetUniformLocation(program, "uFaceRot")
         faceTex = newTex2D()
         uploadTransparentPixel()
         bubbleTex = newTex2D()
@@ -1013,6 +1018,7 @@ uniform float uBubOn;
 uniform sampler2D uBubTex;
 uniform vec4 uBub;
 uniform float uBubFlip;
+uniform float uFaceRot;
 
 // Sensor-Koordinate -> aufrechtes Bild (auf dem Mate 20 Pro ermittelt)
 vec2 toUpright(vec2 s) {
@@ -1085,7 +1091,7 @@ void main() {
     }
     // Gesichts-Effekte: Objekt-Ebene und Sprechblase im Koordinatensystem der Erkennung
     if (uFace > 0.5 || uBubOn > 0.5) {
-        vec2 mm = dih(toUpright(sCam), uMaskFix);
+        vec2 mm = dih(dih(toUpright(sCam), uMaskFix), uFaceRot);
         if (uFace > 0.5 && mm.x >= 0.0 && mm.x <= 1.0 && mm.y >= 0.0 && mm.y <= 1.0) {
             vec4 s = texture2D(uFaceTex, mm);
             c = c * (1.0 - s.a) + s.rgb;

@@ -118,7 +118,39 @@ object Faces {
     @Volatile var bubble = BubbleCfg()
     @Volatile var own: List<StickerDef> = emptyList()
 
-    fun init(ctx: Context) { appCtx = ctx.applicationContext }
+    fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
+        val p = appCtx.getSharedPreferences("mocam", Context.MODE_PRIVATE)
+        rotK[0] = p.getInt("faceRotB", 0); rotK[1] = p.getInt("faceRotF", 0)
+    }
+
+    /**
+     * Drehung (Vierteldrehungen im Uhrzeigersinn) vom Erkennungsbild ins aufrechte Bild, je Kamera
+     * (0 = Rück, 1 = Front). Wird automatisch am Gesicht gelernt (Augen oben, Mund unten).
+     */
+    private val rotK = IntArray(2)
+    private var rotVote = 0
+    private var rotVotes = 0
+
+    private fun learnRotation(cam: Int, extra: Int) {
+        if (extra == 0) { rotVotes = 0; return }
+        if (extra == rotVote) rotVotes++ else { rotVote = extra; rotVotes = 1 }
+        if (rotVotes >= 3) {
+            rotK[cam] = (rotK[cam] + extra) % 4
+            rotVotes = 0
+            smooth.fill(null)
+            if (::appCtx.isInitialized) appCtx.getSharedPreferences("mocam", Context.MODE_PRIVATE).edit()
+                .putInt(if (cam == 1) "faceRotF" else "faceRotB", rotK[cam]).apply()
+        }
+    }
+
+    /** Wie viele Vierteldrehungen fehlen noch, damit „Augen → Mund“ nach unten zeigt? */
+    private fun missingTurns(g: Geo): Int {
+        val p = g.pts
+        val l = p[33] ?: return 0; val r = p[263] ?: return 0; val m = p[13] ?: return 0
+        val dx = m[0] - (l[0] + r[0]) / 2f; val dy = m[1] - (l[1] + r[1]) / 2f
+        return if (abs(dy) >= abs(dx)) { if (dy > 0) 0 else 2 } else { if (dx > 0) 1 else 3 }
+    }
 
     fun catalog(): List<StickerDef> = BUILTIN + own
     fun def(id: String): StickerDef? = catalog().firstOrNull { it.id == id }
@@ -410,7 +442,11 @@ object Faces {
             try {
                 val det = landmarker()
                 if (det == null) { bmp.recycle(); return@execute }
-                val res = det.detect(BitmapImageBuilder(bmp).build())
+                val cam = if (state.isFront) 1 else 0
+                val k = rotK[cam]
+                val img = if (k == 0) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height,
+                    Matrix().apply { postRotate(90f * k) }, false).also { bmp.recycle() }
+                val res = det.detect(BitmapImageBuilder(img).build())
                 val now = SystemClock.uptimeMillis()
                 val faces = res.faceLandmarks()
                 // Mimik merken (alle Gesichter)
@@ -419,8 +455,8 @@ object Faces {
                     for (i in 1 until ex.size) if (ex[i]) lastSeen[i] = now
                 }
                 val lw = 720
-                val lh = (lw.toFloat() * bmp.height / bmp.width).roundToInt()
-                bmp.recycle()
+                val lh = (lw.toFloat() * img.height / img.width).roundToInt()
+                img.recycle()
                 if (faces.isEmpty()) {
                     if (now - lastFaceMs > 400) {
                         smooth.fill(null)
@@ -441,9 +477,10 @@ object Faces {
                 var firstGeo: Geo? = null
                 faces.take(2).forEachIndexed { i, f ->
                     val g = geo(f, lw.toFloat(), lh.toFloat(), i, true)
-                    if (i == 0) firstGeo = g
+                    if (i == 0) { firstGeo = g; learnRotation(cam, missingTurns(g)) }
                     drawFace(c, g, list, now, null)
                 }
+                state.faceRot = k
                 state.faceLayer = layer
                 state.faceLayerGen++
                 state.faceLayerOn = list.isNotEmpty()
