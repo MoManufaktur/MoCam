@@ -237,9 +237,6 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
     private val quadPos = floatBuffer(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
     private val quadUv = floatBuffer(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)
 
-    init {
-        handler.post { initGl() }
-    }
 
     // ------------------------------------------------------------------
     // SurfaceProcessor
@@ -1022,6 +1019,12 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
             return 0
         }
         return s
+    }
+
+    // GL erst starten, wenn ALLE Felder oben angelegt sind (sonst kann der GL-Thread schneller sein
+    // als der Konstruktor und auf noch nicht angelegte Felder zugreifen → Absturz beim Start)
+    init {
+        handler.post { initGl() }
     }
 
     companion object {

@@ -259,9 +259,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashCatcher()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContentView(R.layout.activity_main)
-        if (savedInstanceState == null) maybeShowDonateHint()
+        if (savedInstanceState == null && !showLastCrash()) maybeShowDonateHint()
 
         mainExec = ContextCompat.getMainExecutor(this)
         settings = Settings(this)
@@ -3969,6 +3970,50 @@ class MainActivity : AppCompatActivity() {
     // =====================================================================
     // Spenden-Hinweis: zufällig bei jedem 5. bis 10. App-Start
     // =====================================================================
+
+    // =====================================================================
+    // Absturz-Melder: Fehler in Datei schreiben, beim nächsten Start anzeigen
+    // =====================================================================
+
+    private fun crashFile() = File(filesDir, "last_crash.txt")
+
+    private fun installCrashCatcher() {
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            try {
+                val sw = java.io.StringWriter()
+                e.printStackTrace(java.io.PrintWriter(sw))
+                crashFile().writeText("MoCam ${BuildConfig.VERSION_NAME} · Thread ${t.name} · " +
+                    java.text.SimpleDateFormat("dd.MM.yyyy HH:mm:ss", java.util.Locale.GERMAN).format(java.util.Date()) +
+                    "\n\n" + sw.toString().take(6000))
+                // Riskante Live-Effekte beim nächsten Start aus, damit die App sicher wieder aufgeht
+                getSharedPreferences("mocam", MODE_PRIVATE).edit()
+                    .putBoolean("lookEnabled", false).putBoolean("faceEnabled", false).putBoolean("bgEnabled", false).commit()
+            } catch (_: Throwable) { }
+            prev?.uncaughtException(t, e)
+        }
+    }
+
+    /** @return true, wenn ein Absturz-Bericht angezeigt wurde. */
+    private fun showLastCrash(): Boolean {
+        val f = crashFile()
+        if (!f.exists()) return false
+        val text = try { f.readText() } catch (e: Exception) { "" }
+        f.delete()
+        if (text.isBlank()) return false
+        MaterialAlertDialogBuilder(this)
+            .setTitle("MoCam ist beim letzten Mal abgestürzt")
+            .setMessage("Looks, Gesichts-Effekte und Hintergrund wurden zur Sicherheit ausgeschaltet.\n\n" +
+                "Bitte schick den Fehlerbericht an Claude (Kopieren → in den Chat einfügen).\n\n" + text.take(1500))
+            .setPositiveButton("Kopieren") { _, _ ->
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("MoCam Fehler", text))
+                toast("Fehlerbericht kopiert")
+            }
+            .setNegativeButton("Schließen", null)
+            .show()
+        return true
+    }
 
     private fun maybeShowDonateHint() {
         val prefs = getSharedPreferences("mocam_donate", MODE_PRIVATE)
