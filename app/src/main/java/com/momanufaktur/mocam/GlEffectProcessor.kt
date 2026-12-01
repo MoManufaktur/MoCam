@@ -632,6 +632,28 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
     private var ovLa = 0f
     private val ovLowerRect = FloatArray(4)
 
+    /**
+     * Steht Text aus der Effekt-Ebene (Sprechblase, VHS-Stempel) im fertigen Video spiegelverkehrt?
+     * Vergleicht die Ausrichtung der Ebene (am Bildinhalt, inkl. aller Spiegelungen der Kamera-Abbildung)
+     * mit der Ausrichtung des Videobildes, in dem das Logo richtig herum steht. Unterschiedliches
+     * Vorzeichen der Determinante = gespiegelt → Text vorab spiegeln.
+     */
+    private fun videoTextFlip(k: Int): Boolean {
+        val rot = ((rotationDegrees % 360) + 360) % 360
+        val gpuMirror = (isFront && frontMirror) != videoFlip
+        fun layer(u: Float, v: Float): FloatArray {
+            val up = uprightAt(if (gpuMirror) 1f - u else u, v, rot)
+            val m = dih(up[0], up[1], state.maskFix)
+            return dih(m[0], m[1], k)
+        }
+        fun out(u: Float, v: Float) = dih(u, 1f - v, videoFix)
+        fun det(a: FloatArray, b: FloatArray, c: FloatArray) =
+            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        val dl = det(layer(0f, 0f), layer(1f, 0f), layer(0f, 1f))
+        val dd = det(out(0f, 0f), out(1f, 0f), out(0f, 1f))
+        return dl * dd < 0f
+    }
+
     /** Umkehrung von dih() */
     private fun dihInv(x: Float, y: Float, k: Int): FloatArray {
         var a = x; var b = y
@@ -642,7 +664,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
 
     private fun drawLook(out: SurfaceOutput, sceneTex: Int, p: Looks.Params) {
         val rot = ((rotationDegrees % 360) + 360) % 360
-        val mirrored = if (burnLogo) ((isFront && frontMirror) != videoFlip) else (isFront && frontMirror)
+        val mirrored = if (burnLogo) videoTextFlip(if (isFront) state.upRotFront else state.upRotBack) else (isFront && frontMirror)
         val gpuMirror = burnLogo && ((isFront && frontMirror) != videoFlip)
         val k = if (isFront) state.upRotFront else state.upRotBack
         val mf = state.maskFix
@@ -716,8 +738,8 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         if (bubOn) {
             val r = state.bubbleRect
             GLES20.glUniform4f(uBub, r[0], r[1], r[2].coerceAtLeast(1e-4f), r[3].coerceAtLeast(1e-4f))
-            // Ausgabe gespiegelt? Vorschau: Bildschirm-Spiegel der App; Video: eingebrannter Spiegel
-            val outMirrored = if (burnLogo) ((isFront && frontMirror) != videoFlip) else (isFront && frontMirror)
+            // Ausgabe gespiegelt? Vorschau: Bildschirm-Spiegel der App; Video: aus der tatsächlichen Abbildung berechnet
+            val outMirrored = if (burnLogo) videoTextFlip(state.faceRot) else (isFront && frontMirror)
             GLES20.glUniform1f(uBubFlip, if (outMirrored != state.bubbleFlipFix) 1f else 0f)
         }
         val effMode = when {

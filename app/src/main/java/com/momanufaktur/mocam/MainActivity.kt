@@ -759,7 +759,28 @@ class MainActivity : AppCompatActivity() {
             setOnLongClickListener { setLookEnabled(!settings.lookEnabled); true }
         }
         filterBar.addView(lookChip, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(10) })
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+        // Abkürzungen zu den Effekt-Menüs: Tippen = Menü, lange drücken = an/aus
+        fxChips.clear()
+        fun fxChip(label: String, isOn: () -> Boolean, toggle: (Boolean) -> Unit, open: () -> Unit) {
+            val tv = TextView(this).apply {
+                text = label
+                textSize = 13f
+                setPadding(pad, dp(7), pad, dp(7))
+                gravity = Gravity.CENTER
+                setOnClickListener { editorReturnToSettings = false; open() }
+                setOnLongClickListener { toggle(!isOn()); styleLookChip(); true }
+            }
+            filterBar.addView(tv, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+            fxChips += Triple(tv, isOn, label)
+        }
+        fxChip("🥸 Gesicht", { settings.faceEnabled }, ::setFaceEnabled) { openFaceEditor() }
+        fxChip("🖼 Hintergrund", { settings.bgEnabled }, ::setBackgroundEnabled) { openBackgroundEditor() }
+        fxChip("💬 Untertitel", { settings.subtitlesEnabled }, ::setSubtitlesEnabled) { openSubtitleEditor() }
+        // Trenner vor den Farbfiltern
+        filterBar.addView(View(this).apply { setBackgroundColor(Color.argb(90, 255, 255, 255)) },
+            LinearLayout.LayoutParams(dp(1), dp(26)).apply { marginEnd = dp(10); marginStart = dp(4); gravity = Gravity.CENTER_VERTICAL })
         styleLookChip()
         Filters.ALL.forEachIndexed { i, f ->
             val tv = TextView(this).apply {
@@ -780,7 +801,14 @@ class MainActivity : AppCompatActivity() {
 
     private var lookChip: TextView? = null
 
+    private val fxChips = mutableListOf<Triple<TextView, () -> Boolean, String>>()
+
     private fun styleLookChip() {
+        fxChips.forEach { (tv, isOn, _) ->
+            val on = isOn()
+            tv.setBackgroundResource(if (on) R.drawable.chip_bg_selected else R.drawable.chip_bg)
+            tv.setTextColor(if (on) Color.BLACK else Color.WHITE)
+        }
         val c = lookChip ?: return
         val on = settings.lookEnabled
         c.text = if (on) "🎞 ${Looks.def(settings.lookId)?.name ?: "Look"}" else "🎞 Looks"
@@ -5081,6 +5109,7 @@ class MainActivity : AppCompatActivity() {
         btnLight.visibility = if (isFrontCam || hasTorch()) View.VISIBLE else View.GONE
         btnBackground.text = if (settings.bgEnabled) "🖼 Hintergrund an" else "🖼 Hintergrund aus"
         btnFace.text = if (settings.faceEnabled) "🥸 Effekte an" else "🥸 Effekte aus"
+        styleLookChip()
         btnFlash.visibility = if (isFrontCam || videoMode) View.GONE else View.VISIBLE
         btnLight.text = if (isFrontCam) { if (lightMode) "💡 Licht an" else "💡 Licht" }
             else if (torchOn) "🔦 Licht an" else "🔦 Licht aus"
