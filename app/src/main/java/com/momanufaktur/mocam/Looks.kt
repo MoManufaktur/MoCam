@@ -31,10 +31,14 @@ enum class LookPart(val idx: Int, val label: String) {
     GLOW(20, "Leuchten"), GRADIENT(21, "Sonnenuntergang"), RAIN(22, "Code-Regen"), CEL(23, "Flächige Farben")
 }
 
-/** Ein Look: Farbstimmung + Bausteine + optionales Geräusch. */
+/** Feinregler eines Looks (Wert 0..1, im Shader uP[idx]). */
+data class LookTune(val idx: Int, val label: String, val def: Float, val low: String = "", val high: String = "")
+
+/** Ein Look: Farbstimmung + Bausteine + optionales Geräusch + Feinregler. */
 data class LookDef(
     val id: Int, val name: String, val cat: Int,
-    val parts: List<LookPart>, val defaults: Set<LookPart>, val sound: Int = 0, val strength: Float = 0.7f
+    val parts: List<LookPart>, val defaults: Set<LookPart>, val sound: Int = 0, val strength: Float = 0.7f,
+    val tunes: List<LookTune> = emptyList()
 )
 
 object Looks {
@@ -70,7 +74,15 @@ object Looks {
         LookDef(16, "Matrix", 3, listOf(LookPart.RAIN, LookPart.BEHIND, LookPart.GLOW, LookPart.LINES, LookPart.GRAIN),
             s(LookPart.RAIN, LookPart.GLOW), 0, 0.75f),
         LookDef(17, "Comic", 3, listOf(LookPart.OUTLINE, LookPart.CEL, LookPart.DOTS, LookPart.SHIFT),
-            s(LookPart.OUTLINE, LookPart.CEL, LookPart.DOTS), 0, 0.75f)
+            s(LookPart.OUTLINE, LookPart.CEL, LookPart.DOTS), 0, 0.75f, listOf(
+                LookTune(0, "Konturen – Stärke", 0.45f, "fein", "dick"),
+                LookTune(1, "Konturen – Details", 0.6f, "nur Umrisse", "viele Linien"),
+                LookTune(2, "Rasterpunkte – Menge", 0.5f, "wenige", "viele"),
+                LookTune(3, "Rasterpunkte – Größe", 0.3f, "klein", "groß"),
+                LookTune(4, "Farbintensität", 0.5f, "blass", "knallig"),
+                LookTune(5, "Farbstufen", 0.5f, "wenige (plakativ)", "viele (weich)"),
+                LookTune(6, "Helligkeit", 0.5f, "dunkler", "heller")
+            ))
     )
 
     fun def(id: Int) = ALL.firstOrNull { it.id == id }
@@ -164,6 +176,7 @@ uniform float uStr;
 uniform float uTextFlip;
 uniform float uStampAsp;
 uniform float uF[24];
+uniform float uP[8];
 
 float h1(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float h1f(float x) { return fract(sin(x * 91.345 + 0.123) * 47453.5453); }
@@ -338,24 +351,32 @@ void main() {
         g += vec3(0.0, 0.025, 0.01);
     }
     else {
-        vec3 col = sat(c, 1.7);
+        // Comic: Regler uP[0..6] (Konturen Stärke/Details, Punkte Menge/Größe, Farbe, Stufen, Helligkeit)
+        float px1 = max(uSize.x, uSize.y) / 1920.0;
+        float Lb = clamp(L + (uP[6] - 0.5) * 0.3, 0.0, 1.0);
+        vec3 col = sat(c * (Lb / max(L, 0.02)), mix(0.8, 2.6, uP[4]));
         if (uF[23] > 0.5) {
-            float lvl = floor(L * 3.0 + 0.55) / 3.0;
-            col = clamp(col * (max(lvl, 0.12) / max(L, 0.06)), 0.0, 1.0);
+            float n = floor(mix(3.0, 8.0, uP[5]) + 0.5) - 1.0;
+            float lvl = floor(Lb * n + 0.55) / n;
+            col = clamp(col * (max(lvl, 0.1) / max(Lb, 0.05)), 0.0, 1.0);
         }
         g = con(col, 1.15);
         if (uF[14] > 0.5) {
-            vec2 pp = vec2(t.x * uSize.x, t.y * uSize.y) / 7.0;
+            float cellPx = mix(4.0, 16.0, uP[3]) * max(px1, 0.5);
+            vec2 pp = vec2(t.x * uSize.x, t.y * uSize.y) / cellPx;
             pp = vec2(pp.x + pp.y, pp.y - pp.x) * 0.7071;
             vec2 cell = fract(pp) - 0.5;
-            float rr = sqrt(clamp(0.55 - L, 0.0, 1.0)) * 0.75;
-            g = mix(g, g * 0.25, smoothstep(rr + 0.05, rr - 0.05, length(cell)) * 0.8);
+            float cut = mix(0.25, 0.75, uP[2]);
+            float rr = sqrt(clamp(cut - Lb, 0.0, 1.0)) * 0.8;
+            g = mix(g, g * 0.2, smoothstep(rr + 0.05, rr - 0.05, length(cell)) * mix(0.5, 0.95, uP[2]));
         }
         if (uF[15] > 0.5) {
-            vec2 px = vec2(2.5 / uSize.x, 0.0); vec2 py = vec2(0.0, 2.5 / uSize.y);
+            float w = (1.0 + 3.5 * uP[0]) * max(px1, 0.5);
+            vec2 px = vec2(w / uSize.x, 0.0); vec2 py = vec2(0.0, w / uSize.y);
             float e = abs(lum(scene(st + px)) - lum(scene(st - px))) + abs(lum(scene(st + py)) - lum(scene(st - py)));
             e += 0.5 * (abs(lum(scene(st + px + py)) - lum(scene(st - px - py))) + abs(lum(scene(st + px - py)) - lum(scene(st - px + py))));
-            g = mix(g, vec3(0.03), smoothstep(0.07, 0.17, e));
+            float lo = mix(0.16, 0.03, uP[1]);
+            g = mix(g, vec3(0.03), smoothstep(lo, lo + 0.1, e) * mix(0.55, 1.0, uP[0]));
         }
         g *= vec3(1.02, 1.0, 0.94);
     }
@@ -578,7 +599,9 @@ void main() {
 
     /** Werte eines Looks für den Shader. */
     class Params(
-        val look: Int, val strength: Float, val parts: Set<LookPart>
+        val look: Int, val strength: Float, val parts: Set<LookPart>,
+        /** Feinregler-Werte uP[0..7] */
+        val tune: FloatArray = FloatArray(8) { 0.5f }
     ) {
         val flags = FloatArray(24).also { a -> parts.forEach { if (it.idx < a.size) a[it.idx] = 1f } }
         val needsMask get() = LookPart.BEHIND in parts && (LookPart.PARTICLES in parts || LookPart.RAIN in parts)
@@ -675,6 +698,7 @@ class LookProgram {
         GLES20.glUniform1f(u("uTextFlip"), if (textFlip) 1f else 0f)
         GLES20.glUniform1f(u("uStampAsp"), Looks.STAMP_ASPECT)
         GLES20.glUniform1fv(u("uF"), p.flags.size, p.flags, 0)
+        GLES20.glUniform1fv(u("uP"), p.tune.size, p.tune, 0)
         quad(program)
     }
 

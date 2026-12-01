@@ -839,7 +839,9 @@ class MainActivity : AppCompatActivity() {
     private fun currentLookParams(): Looks.Params? {
         if (!settings.lookEnabled) return null
         val d = Looks.def(settings.lookId) ?: return null
-        return Looks.Params(d.id, settings.lookStrength(d.id, d.strength), lookParts(d))
+        val tune = FloatArray(8) { 0.5f }
+        d.tunes.forEach { t -> tune[t.idx] = settings.lookTune(d.id, t.idx, t.def) }
+        return Looks.Params(d.id, settings.lookStrength(d.id, d.strength), lookParts(d), tune)
     }
 
     private fun applyLook() {
@@ -886,6 +888,17 @@ class MainActivity : AppCompatActivity() {
             uiSlider("Stärke", 0f, 1f, settings.lookStrength(cur.id, cur.strength)) { v ->
                 settings.setLookStrength(cur.id, v); fxState.look = currentLookParams()
             }
+            if (cur.tunes.isNotEmpty()) {
+                uiSection("Feinabstimmung")
+                cur.tunes.forEach { t ->
+                    uiSlider(t.label, 0f, 1f, settings.lookTune(cur.id, t.idx, t.def)) { v ->
+                        settings.setLookTune(cur.id, t.idx, v); fxState.look = currentLookParams()
+                    }
+                    if (t.low.isNotEmpty()) editorContent.addView(uiText("← ${t.low}   ·   ${t.high} →", 10f,
+                        Color.argb(140, 255, 255, 255)))
+                }
+                uiSection("Bausteine")
+            }
             val parts = lookParts(cur).toMutableSet()
             cur.parts.forEach { part ->
                 if (part == LookPart.BEHIND && LookPart.PARTICLES !in parts && LookPart.RAIN !in parts) return@forEach
@@ -920,6 +933,7 @@ class MainActivity : AppCompatActivity() {
                 settings.setLookStrength(cur.id, cur.strength)
                 settings.setLookPartsMask(cur.id, -1)
                 settings.setLookSound(cur.id, cur.sound)
+                cur.tunes.forEach { t -> settings.setLookTune(cur.id, t.idx, t.def) }
                 applyLook(); openLookEditor()
             }
         }
