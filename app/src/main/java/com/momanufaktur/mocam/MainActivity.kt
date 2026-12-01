@@ -741,6 +741,13 @@ class MainActivity : AppCompatActivity() {
         Faces.bubble = Faces.bubbleFromJson(settings.faceBubble)
         fxState.faceDetector = { b -> Faces.processLive(b, fxState) }
         fxState.upRotFront = Faces.rotFor(true); fxState.upRotBack = Faces.rotFor(false)
+        getSharedPreferences("mocam", MODE_PRIVATE).let { sp ->
+            fxState.lookRotFront = sp.getInt("lookRotF", Faces.rotFor(true))
+            fxState.lookRotBack = sp.getInt("lookRotB", 1)
+        }
+        fxState.onLookRot = { front, k ->
+            getSharedPreferences("mocam", MODE_PRIVATE).edit().putInt(if (front) "lookRotF" else "lookRotB", k).apply()
+        }
         applyFace()
         Looks.init(this)
         applyLook()
@@ -881,7 +888,7 @@ class MainActivity : AppCompatActivity() {
             }
             val parts = lookParts(cur).toMutableSet()
             cur.parts.forEach { part ->
-                if (part == LookPart.BEHIND && LookPart.PARTICLES !in parts) return@forEach
+                if (part == LookPart.BEHIND && LookPart.PARTICLES !in parts && LookPart.RAIN !in parts) return@forEach
                 editorContent.addView(SwitchCompat(this).apply {
                     text = when (part) {
                         LookPart.PARTICLES -> when (cur.id) { 11 -> "Blüten"; 12 -> "Lichtpunkte"; 13 -> "Fallende Blätter"; 14 -> "Schneefall"; else -> part.label }
@@ -894,7 +901,7 @@ class MainActivity : AppCompatActivity() {
                         if (c) parts += part else parts -= part
                         setLookParts(cur, parts)
                         applyLook()
-                        if (part == LookPart.PARTICLES) openLookEditor()
+                        if (part == LookPart.PARTICLES || part == LookPart.RAIN) openLookEditor()
                     }
                 })
             }

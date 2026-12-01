@@ -109,6 +109,11 @@ class FxState {
     /** Gleiche Drehung je Kamera – auch für Looks (Schnee fällt nach unten, Stempel steht richtig) */
     @Volatile var upRotFront = 3
     @Volatile var upRotBack = 0
+    /** Ausrichtung der Looks je Kamera (Vierteldrehungen); wird beim Aufnehmen am Videobild gelernt */
+    @Volatile var lookRotFront = 3
+    @Volatile var lookRotBack = 1
+    /** Meldung an die App, wenn eine Ausrichtung gelernt wurde (zum Speichern) */
+    @Volatile var onLookRot: ((Boolean, Int) -> Unit)? = null
 
     // ---- Looks (Kino, Retro, Jahreszeiten, Stil) ----
     @Volatile var look: Looks.Params? = null
@@ -654,6 +659,36 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         return dl * dd < 0f
     }
 
+    /**
+     * Im Video steht das Logo nachweislich richtig herum (Ausgabe-Koordinate d). Daraus ergibt sich,
+     * wie viele Vierteldrehungen die inhaltsbezogene Look-Ebene braucht, damit „unten“ wirklich unten ist.
+     */
+    private fun learnLookRotation() {
+        val rot = ((rotationDegrees % 360) + 360) % 360
+        val gpuMirror = (isFront && frontMirror) != videoFlip
+        fun layer(u: Float, v: Float): FloatArray {
+            val up = uprightAt(if (gpuMirror) 1f - u else u, v, rot)
+            return dih(up[0], up[1], state.maskFix)
+        }
+        fun out(u: Float, v: Float) = dih(u, 1f - v, videoFix)
+        val l0 = layer(0f, 0f); val lu = layer(1f, 0f); val lv = layer(0f, 1f)
+        val d0 = out(0f, 0f); val du = out(1f, 0f); val dv = out(0f, 1f)
+        // Jacobi-Matrizen nach (u, v)
+        val a = lu[0] - l0[0]; val b = lv[0] - l0[0]; val c = lu[1] - l0[1]; val d = lv[1] - l0[1]
+        val e = du[0] - d0[0]; val f = dv[0] - d0[0]; val g = du[1] - d0[1]; val h = dv[1] - d0[1]
+        val det = e * h - f * g
+        if (abs(det) < 1e-6f) return
+        // „nach unten“ im Video (0, 1) → (u, v) → Ebene
+        val su = -f / det; val sv = e / det
+        val wx = a * su + b * sv; val wy = c * su + d * sv
+        val k = if (abs(wy) >= abs(wx)) { if (wy > 0) 0 else 2 } else { if (wx > 0) 1 else 3 }
+        val cur = if (isFront) state.lookRotFront else state.lookRotBack
+        if (k != cur) {
+            if (isFront) state.lookRotFront = k else state.lookRotBack = k
+            state.onLookRot?.invoke(isFront, k)
+        }
+    }
+
     /** Umkehrung von dih() */
     private fun dihInv(x: Float, y: Float, k: Int): FloatArray {
         var a = x; var b = y
@@ -664,9 +699,9 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
 
     private fun drawLook(out: SurfaceOutput, sceneTex: Int, p: Looks.Params) {
         val rot = ((rotationDegrees % 360) + 360) % 360
-        val mirrored = if (burnLogo) videoTextFlip(if (isFront) state.upRotFront else state.upRotBack) else (isFront && frontMirror)
+        val mirrored = if (burnLogo) videoTextFlip(if (isFront) state.lookRotFront else state.lookRotBack) else (isFront && frontMirror)
         val gpuMirror = burnLogo && ((isFront && frontMirror) != videoFlip)
-        val k = if (isFront) state.upRotFront else state.upRotBack
+        val k = if (isFront) state.lookRotFront else state.lookRotBack
         val mf = state.maskFix
         // Ausgabe-uv → aufrechtes Bild (am Bildinhalt ausgerichtet wie Maske/Gesichter)
         fun tAt(u: Float, v: Float): FloatArray {
@@ -791,6 +826,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         // Vorschau: nur Filter – Logo und Spiegel macht dort die Bildschirm-Ebene der App.
         // Video: Logo und Spiegel werden hier eingebrannt, ausgerichtet mit der Video-Grundeinstellung.
         val isVideo = burnLogo
+        if (isVideo) learnLookRotation()
         val fix = if (isVideo) videoFix else 0
         GLES20.glUniform1f(uFix, fix.toFloat())
         val mirrorVideo = (isFront && frontMirror) != videoFlip

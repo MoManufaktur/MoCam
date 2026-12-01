@@ -28,7 +28,7 @@ enum class LookPart(val idx: Int, val label: String) {
     LINES(8, "Bildzeilen"), STAMP(9, "▶ PLAY + Datum"), SHIFT(10, "Farbversatz"), CURVE(11, "Gewölbter Bildschirm"),
     FRAME(12, "Polaroid-Rahmen"), GBGREEN(13, "Game-Boy-Grün"), DOTS(14, "Rasterpunkte"), OUTLINE(15, "Konturen"),
     PARTICLES(16, "Partikel"), BEHIND(17, "Partikel hinter mir"), RAYS(18, "Sonnenstrahlen"), FROST(19, "Frost am Rand"),
-    GLOW(20, "Leuchten"), GRADIENT(21, "Sonnenuntergang")
+    GLOW(20, "Leuchten"), GRADIENT(21, "Sonnenuntergang"), RAIN(22, "Code-Regen"), CEL(23, "Flächige Farben")
 }
 
 /** Ein Look: Farbstimmung + Bausteine + optionales Geräusch. */
@@ -61,13 +61,16 @@ object Looks {
             s(LookPart.CURVE, LookPart.LINES), 2, 0.7f),
         LookDef(8, "Polaroid", 1, listOf(LookPart.FRAME, LookPart.GRAIN), s(LookPart.FRAME, LookPart.GRAIN), 0, 0.7f),
         LookDef(9, "8-Bit", 1, listOf(LookPart.GBGREEN), emptySet(), 0, 0.5f),
-        LookDef(10, "Comic", 1, listOf(LookPart.DOTS, LookPart.OUTLINE), s(LookPart.DOTS, LookPart.OUTLINE), 0, 0.7f),
+        LookDef(10, "Pop-Art", 1, listOf(LookPart.DOTS, LookPart.OUTLINE), s(LookPart.DOTS, LookPart.OUTLINE), 0, 0.7f),
         LookDef(11, "Frühling", 2, listOf(LookPart.PARTICLES, LookPart.BEHIND), s(LookPart.PARTICLES), 0, 0.6f),
         LookDef(12, "Sommer", 2, listOf(LookPart.RAYS, LookPart.PARTICLES, LookPart.BEHIND), s(LookPart.RAYS, LookPart.PARTICLES), 0, 0.6f),
         LookDef(13, "Herbst", 2, listOf(LookPart.PARTICLES, LookPart.BEHIND), s(LookPart.PARTICLES), 0, 0.65f),
         LookDef(14, "Winter", 2, listOf(LookPart.PARTICLES, LookPart.BEHIND, LookPart.FROST), s(LookPart.PARTICLES, LookPart.FROST), 0, 0.65f),
         LookDef(15, "Neon City", 3, listOf(LookPart.GLOW, LookPart.GRADIENT, LookPart.GRAIN), s(LookPart.GLOW, LookPart.GRADIENT), 0, 0.7f),
-        LookDef(16, "Matrix", 3, listOf(LookPart.GRAIN, LookPart.LINES), s(LookPart.GRAIN), 0, 0.7f)
+        LookDef(16, "Matrix", 3, listOf(LookPart.RAIN, LookPart.BEHIND, LookPart.GLOW, LookPart.LINES, LookPart.GRAIN),
+            s(LookPart.RAIN, LookPart.GLOW), 0, 0.75f),
+        LookDef(17, "Comic", 3, listOf(LookPart.OUTLINE, LookPart.CEL, LookPart.DOTS, LookPart.SHIFT),
+            s(LookPart.OUTLINE, LookPart.CEL, LookPart.DOTS), 0, 0.75f)
     )
 
     fun def(id: Int) = ALL.firstOrNull { it.id == id }
@@ -75,6 +78,8 @@ object Looks {
     // ---------------- gemeinsamer Zustand (Activity → GL) ----------------
 
     @Volatile var atlas: Bitmap? = null
+    /** 16 Zeichen für den Matrix-Code-Regen (weiß auf transparent, gespiegelt wie im Film) */
+    @Volatile var glyphs: Bitmap? = null
     @Volatile var stamp: Bitmap? = null
     @Volatile var stampGen = 0
 
@@ -83,6 +88,26 @@ object Looks {
             ctx.assets.open("looks/particles.png").use { BitmapFactory.decodeStream(it) }
         } catch (e: Exception) { null }
         if (stamp == null) refreshStamp()
+        if (glyphs == null) glyphs = makeGlyphs()
+    }
+
+    private fun makeGlyphs(): Bitmap {
+        val chars = "ﾊﾐﾋｰｳｼﾅﾓﾆｻﾜﾂｵﾘ01"
+        val cell = 64
+        val bmp = Bitmap.createBitmap(cell * 16, cell, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; textSize = 52f; textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        chars.forEachIndexed { i, ch ->
+            c.save()
+            val cx = i * cell + cell / 2f
+            c.scale(-1f, 1f, cx, 0f)
+            c.drawText(ch.toString(), cx, cell * 0.78f, p)
+            c.restore()
+        }
+        return bmp
     }
 
     /** „▶ PLAY“ und Datum/Uhrzeit im Camcorder-Stil (oben Zeile 1, unten Zeile 2). */
@@ -125,6 +150,7 @@ uniform sampler2D uScene;
 uniform sampler2D uAtlas;
 uniform sampler2D uStamp;
 uniform sampler2D uMask;
+uniform sampler2D uGlyph;
 uniform mat2 uA;
 uniform vec2 uB;
 uniform mat2 uAi;
@@ -137,7 +163,7 @@ uniform float uLook;
 uniform float uStr;
 uniform float uTextFlip;
 uniform float uStampAsp;
-uniform float uF[22];
+uniform float uF[24];
 
 float h1(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float h1f(float x) { return fract(sin(x * 91.345 + 0.123) * 47453.5453); }
@@ -305,7 +331,34 @@ void main() {
         g = con(sat(c, 1.5), 1.2);
         g = mix(g, g * mix(vec3(0.3, 0.9, 1.15), vec3(1.3, 0.55, 1.1), smoothstep(0.25, 0.75, L)), 0.5);
     }
-    else { g = con(vec3(L * 0.6, L * 1.15, L * 0.6), 1.25); }
+    else if (uLook < 16.5) {
+        float m = pow(clamp(L, 0.0, 1.0), 1.25);
+        g = vec3(m * 0.22, m * 1.15, m * 0.38);
+        g = max(con(g, 1.45) - 0.03, 0.0);
+        g += vec3(0.0, 0.025, 0.01);
+    }
+    else {
+        vec3 col = sat(c, 1.7);
+        if (uF[23] > 0.5) {
+            float lvl = floor(L * 3.0 + 0.55) / 3.0;
+            col = clamp(col * (max(lvl, 0.12) / max(L, 0.06)), 0.0, 1.0);
+        }
+        g = con(col, 1.15);
+        if (uF[14] > 0.5) {
+            vec2 pp = vec2(t.x * uSize.x, t.y * uSize.y) / 7.0;
+            pp = vec2(pp.x + pp.y, pp.y - pp.x) * 0.7071;
+            vec2 cell = fract(pp) - 0.5;
+            float rr = sqrt(clamp(0.55 - L, 0.0, 1.0)) * 0.75;
+            g = mix(g, g * 0.25, smoothstep(rr + 0.05, rr - 0.05, length(cell)) * 0.8);
+        }
+        if (uF[15] > 0.5) {
+            vec2 px = vec2(2.5 / uSize.x, 0.0); vec2 py = vec2(0.0, 2.5 / uSize.y);
+            float e = abs(lum(scene(st + px)) - lum(scene(st - px))) + abs(lum(scene(st + py)) - lum(scene(st - py)));
+            e += 0.5 * (abs(lum(scene(st + px + py)) - lum(scene(st - px - py))) + abs(lum(scene(st + px - py)) - lum(scene(st - px + py))));
+            g = mix(g, vec3(0.03), smoothstep(0.07, 0.17, e));
+        }
+        g *= vec3(1.02, 1.0, 0.94);
+    }
     c = mix(c, clamp(g, 0.0, 1.0), mix(0.45, 1.0, s));
 
     // ---- Effekte ----
@@ -316,7 +369,9 @@ void main() {
             vec2 o = vec2(cos(a), sin(a) * asp) * 0.014;
             b += max(scene(st + o) - 0.55, 0.0);
         }
-        c += b * 0.45 * s * vec3(1.0, 0.6, 1.0);
+        vec3 gc = vec3(1.0, 0.6, 1.0);
+        if (uLook > 15.5 && uLook < 16.5) gc = vec3(0.2, 1.0, 0.4);
+        c += b * 0.45 * s * gc;
     }
     if (uF[21] > 0.5) {
         vec3 grad = mix(vec3(0.6, 0.2, 0.85), vec3(1.0, 0.5, 0.25), t.y);
@@ -386,6 +441,29 @@ void main() {
     if ((uLook > 3.5 && uLook < 4.5) || uLook > 14.5) vig = 0.35;
     c *= 1.0 - vig * s * smoothstep(0.3, 0.8, length(t - 0.5) * 1.25);
 
+    if (uF[22] > 0.5) {
+        float cols = 30.0 + 20.0 * (1.0 - s);
+        float rows = cols / asp;
+        vec2 p = vec2(t.x * cols, t.y * rows);
+        float ci = floor(p.x);
+        float spd = 0.5 + 1.1 * h1f(ci * 1.37);
+        float len = 6.0 + 16.0 * h1f(ci * 3.3);
+        float headPos = mod(time * spd * 7.0 + h1f(ci * 7.1) * 60.0, rows + len + 4.0);
+        float cy = floor(p.y);
+        float dist = headPos - cy;
+        vec3 rain = vec3(0.0);
+        if (dist > 0.0 && dist < len) {
+            float gi = floor(h1(vec2(ci, cy) + floor(time * (2.0 + 6.0 * h1f(ci)))) * 15.99);
+            vec2 f = fract(p);
+            float a = texture2D(uGlyph, vec2((gi + clamp(f.x, 0.02, 0.98)) / 16.0, f.y)).a;
+            float fade = 1.0 - dist / len;
+            float hb = smoothstep(1.5, 0.0, dist);
+            rain = mix(vec3(0.05, 0.95, 0.3), vec3(0.8, 1.0, 0.85), hb) * a * (0.15 + 0.85 * fade * fade);
+        }
+        float vis = 1.0;
+        if (uF[17] > 0.5 && uMaskOn > 0.5) vis = 1.0 - smoothstep(0.35, 0.75, texture2D(uMask, uMA * t + uMB).r);
+        c += rain * vis * (0.7 + 0.5 * s);
+    }
     if (uF[16] > 0.5) {
         vec4 pa = particles(t, asp, time, uLook);
         float vis = 1.0;
@@ -502,8 +580,8 @@ void main() {
     class Params(
         val look: Int, val strength: Float, val parts: Set<LookPart>
     ) {
-        val flags = FloatArray(22).also { a -> parts.forEach { if (it.idx < a.size) a[it.idx] = 1f } }
-        val needsMask get() = LookPart.PARTICLES in parts && LookPart.BEHIND in parts
+        val flags = FloatArray(24).also { a -> parts.forEach { if (it.idx < a.size) a[it.idx] = 1f } }
+        val needsMask get() = LookPart.BEHIND in parts && (LookPart.PARTICLES in parts || LookPart.RAIN in parts)
     }
 }
 
@@ -516,6 +594,8 @@ class LookProgram {
     private var overlay = 0
     private var atlasTex = 0
     private var stampTex = 0
+    private var glyphTex = 0
+    private var glyphUp = false
     private var atlasUp = false
     private var stampGen = -1
     private val quadPos = Looks.fbuf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
@@ -528,6 +608,7 @@ class LookProgram {
         overlay = Looks.program(Looks.VS, Looks.OVERLAY_FS)
         atlasTex = Looks.tex2D()
         stampTex = Looks.tex2D()
+        glyphTex = Looks.tex2D()
         return program != 0
     }
 
@@ -537,6 +618,9 @@ class LookProgram {
     private fun uploadStatics() {
         if (!atlasUp) Looks.atlas?.let {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, atlasTex); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, it, 0); atlasUp = true
+        }
+        if (!glyphUp) Looks.glyphs?.let {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, glyphTex); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, it, 0); glyphUp = true
         }
         if (stampGen != Looks.stampGen) Looks.stamp?.let {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, stampTex); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, it, 0); stampGen = Looks.stampGen
@@ -572,6 +656,8 @@ class LookProgram {
         GLES20.glUniform1i(u("uStamp"), 2)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE3); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTex)
         GLES20.glUniform1i(u("uMask"), 3)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE4); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, glyphTex)
+        GLES20.glUniform1i(u("uGlyph"), 4)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glUniformMatrix2fv(u("uA"), 1, false, a, 0)
         GLES20.glUniform2f(u("uB"), b[0], b[1])
