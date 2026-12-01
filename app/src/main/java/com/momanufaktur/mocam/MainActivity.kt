@@ -868,7 +868,7 @@ class MainActivity : AppCompatActivity() {
         val d = p?.let { Looks.def(it.look) }
         val h = d?.holiday
         if (p == null || d == null || h == null || p.flags[30] < 0.5f) {
-            if (decoKey != "") { decoKey = ""; Looks.setDeco(null) }
+            if (decoKey != "") { decoKey = ""; Looks.updateDeco(null) }
             return
         }
         val fmt = currentFormat()
@@ -884,7 +884,7 @@ class MainActivity : AppCompatActivity() {
         val text = if (withText) Looks.greetingText(raw) else null
         bg.execute {
             val b = Looks.makeDeco(d, text, top, withDeco, aspect)
-            runOnUiThread { if (decoKey == key) Looks.setDeco(b) }
+            runOnUiThread { if (decoKey == key) Looks.updateDeco(b) }
         }
     }
 

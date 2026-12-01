@@ -314,7 +314,7 @@ object Looks {
         return bmp
     }
 
-    fun setDeco(b: Bitmap?) { deco = b; decoGen++ }
+    fun updateDeco(b: Bitmap?) { deco = b; decoGen++ }
     /** aktueller Grußtext (roh, mit {Jahr}) und Position – für Fotos */
     @Volatile var greetingRaw = ""
     @Volatile var greetingTop = false
