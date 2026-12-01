@@ -758,16 +758,6 @@ class MainActivity : AppCompatActivity() {
         filterBar.removeAllViews()
         filterViews.clear()
         val pad = dp(12)
-        lookChip = TextView(this).apply {
-            textSize = 13f
-            setPadding(pad, dp(7), pad, dp(7))
-            gravity = Gravity.CENTER
-            setOnClickListener { editorReturnToSettings = false; openLookEditor() }
-            setOnLongClickListener { setLookEnabled(!settings.lookEnabled); true }
-        }
-        filterBar.addView(lookChip, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
-        // Abkürzungen zu den Effekt-Menüs: Tippen = Menü, lange drücken = an/aus
         fxChips.clear()
         fun fxChip(label: String, isOn: () -> Boolean, toggle: (Boolean) -> Unit, open: () -> Unit) {
             val tv = TextView(this).apply {
@@ -782,9 +772,26 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
             fxChips += Triple(tv, isOn, label)
         }
+        // Ganz links: Logo
+        fxChip("🏷 Logo", { settings.logoEnabled }, ::setLogoEnabled) { openProjectLogoEditor() }
+        lookChip = TextView(this).apply {
+            textSize = 13f
+            setPadding(pad, dp(7), pad, dp(7))
+            gravity = Gravity.CENTER
+            setOnClickListener { editorReturnToSettings = false; openLookEditor() }
+            setOnLongClickListener { setLookEnabled(!settings.lookEnabled); true }
+        }
+        filterBar.addView(lookChip, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+        // Abkürzungen zu den Menüs: Tippen = Menü, lange drücken = an/aus
         fxChip("🥸 Gesicht", { settings.faceEnabled }, ::setFaceEnabled) { openFaceEditor() }
         fxChip("🖼 Hintergrund", { settings.bgEnabled }, ::setBackgroundEnabled) { openBackgroundEditor() }
         fxChip("💬 Untertitel", { settings.subtitlesEnabled }, ::setSubtitlesEnabled) { openSubtitleEditor() }
+        fxChip("🪪 Bauchbinde", { settings.lowerEnabled }, { on -> setLowerEnabled(on, preview = false) }) { openLowerThirdEditor() }
+        fxChip("📜 Teleprompter", { prompterActive() }, ::setPrompterVisible) {
+            if (!prompterActive()) setPrompterVisible(true)
+            editPrompterText()
+        }
         // Trenner vor den Farbfiltern
         filterBar.addView(View(this).apply { setBackgroundColor(Color.argb(90, 255, 255, 255)) },
             LinearLayout.LayoutParams(dp(1), dp(26)).apply { marginEnd = dp(10); marginStart = dp(4); gravity = Gravity.CENTER_VERTICAL })
@@ -3669,6 +3676,14 @@ class MainActivity : AppCompatActivity() {
                 isChecked = settings.lowerEnabled
                 setOnCheckedChangeListener { _, c -> setLowerEnabled(c, preview = false) }
             })
+            editorContent.addView(SwitchCompat(this).apply {
+                text = "Während der ganzen Aufnahme zeigen"
+                setTextColor(Color.WHITE)
+                isChecked = settings.lowerAlways
+                setOnCheckedChangeListener { _, c -> settings.lowerAlways = c; updateUi() }
+            })
+            editorContent.addView(uiText("Aus = zeitgesteuert (Anzeigedauer, Wiederholungen). In der Vorschau steht die " +
+                "Bauchbinde immer, solange sie aktiv ist.", 11f, Color.argb(170, 255, 255, 255)))
             uiSection("Text")
             uiField("Name", settings.lowerName) { settings.lowerName = it; applyLowerThird() }
             uiField("Funktion / Firma", settings.lowerTitle) { settings.lowerTitle = it; applyLowerThird() }
@@ -3984,7 +3999,7 @@ class MainActivity : AppCompatActivity() {
         val intro = if (settings.introOutroEnabled) introFile().takeIf { it.exists() } else null
         val outro = if (settings.introOutroEnabled) outroFile().takeIf { it.exists() } else null
         // Zusatz-Einblendungen der Bauchbinde: mit Zeitlimit live, ohne Limit erst hier (Länge steht jetzt fest)
-        val lowerPost = if (settings.lowerEnabled && settings.timeLimit == 0 && settings.timelapse == 0)
+        val lowerPost = if (settings.lowerEnabled && !settings.lowerAlways && settings.timeLimit == 0 && settings.timelapse == 0)
             settings.lowerRepeats else emptyList()
         val lookD = if (settings.lookEnabled) Looks.def(settings.lookId) else null
         val sfx = lookD?.let { Looks.SOUND_FILES.getOrNull(settings.lookSound(it.id, it.sound)) }
@@ -4599,7 +4614,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Mit Zeitlimit: Bauchbinde live bei x % der Aufnahmezeit erneut einblenden (Pausen werden berücksichtigt). */
     private fun checkLowerRepeats(recSec: Double) {
-        if (!settings.lowerEnabled || settings.timeLimit == 0) return
+        if (!settings.lowerEnabled || settings.lowerAlways || settings.timeLimit == 0) return
         val total = effectiveLimit().toDouble()
         val dur = settings.lowerSeconds.toDouble()
         settings.lowerRepeats.forEachIndexed { i, pct ->
@@ -5084,7 +5099,10 @@ class MainActivity : AppCompatActivity() {
         updateStatus()
         btnLower.text = if (settings.lowerEnabled) "🪪 Bauchbinde an" else "🪪 Bauchbinde aus"
         btnLower.visibility = View.VISIBLE
-        val lowerStatic = !videoMode && settings.lowerEnabled
+        // Bauchbinde aktiv → in der Vorschau immer sichtbar; während der Aufnahme so, wie sie eingebrannt wird
+        val lowerStatic = settings.lowerEnabled && (recording == null || !videoMode || settings.lowerAlways)
+        fxState.lowerAlways = settings.lowerEnabled && settings.lowerAlways
+        if (settings.lowerEnabled && overlay.lowerBitmap == null) applyLowerThird()
         if (overlay.lowerStatic != lowerStatic) { overlay.lowerStatic = lowerStatic; overlay.invalidate() }
         btnTimelapse.text = if (settings.timelapse == 0) "⏩ Zeitraffer aus" else "⏩ Zeitraffer ${settings.timelapse}x"
         btnTimelapse.visibility = if (videoMode) View.VISIBLE else View.GONE
@@ -5119,6 +5137,7 @@ class MainActivity : AppCompatActivity() {
         btnPause.visibility = if (rec && settings.timelapse == 0) View.VISIBLE else View.GONE
         btnPause.text = if (isPaused) "▶" else "⏸"
         galleryThumb.visibility = if (rec) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.btnRecent).visibility = if (rec) View.GONE else View.VISIBLE
         btnSwitch.alpha = 1f
         modePhoto.alpha = if (rec) 0.3f else 1f
         modeVideo.alpha = if (rec) 0.3f else 1f

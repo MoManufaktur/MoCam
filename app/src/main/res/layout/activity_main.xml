@@ -399,14 +399,17 @@
 
             <TextView
                 android:id="@+id/btnPause"
-                android:layout_width="54dp"
-                android:layout_height="54dp"
-                android:layout_gravity="start|center_vertical"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:layout_gravity="center"
+                android:layout_marginEnd="120dp"
                 android:background="@drawable/round_btn"
+                android:contentDescription="Aufnahme pausieren"
                 android:gravity="center"
                 android:text="⏸"
                 android:textColor="#FFFFFF"
-                android:textSize="22sp"
+                android:textSize="26sp"
+                android:textStyle="bold"
                 android:visibility="gone" />
 
             <View

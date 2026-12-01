@@ -54,6 +54,8 @@ class FxState {
     @Volatile var videoFlip = false
     /** #6 Bauchbinde: Startzeit (uptimeMillis, 0 = aus) und Dauer. */
     @Volatile var lowerStartMs = 0L
+    /** Bauchbinde dauerhaft einbrennen (ganze Aufnahme) */
+    @Volatile var lowerAlways = false
     @Volatile var lowerDurationMs = 5000L
     @Volatile var lowerX = 0.04f
     /** #5 Zebra-Streifen (nur Vorschau). */
@@ -851,7 +853,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         }
 
         // #6 Bauchbinde (nur Video, nur in den ersten Sekunden der Aufnahme)
-        val la = if (burnLogo && hasLower) LowerThird.alphaNow(state.lowerStartMs, state.lowerDurationMs) else 0f
+        val la = if (burnLogo && hasLower) (if (state.lowerAlways) 1f else LowerThird.alphaNow(state.lowerStartMs, state.lowerDurationMs)) else 0f
         GLES20.glUniform1f(uLowerAlpha, if (overlays) la else 0f)
         ovLa = la
         GLES20.glUniform1f(uZebra, if (!burnLogo && state.zebra) 1f else 0f)

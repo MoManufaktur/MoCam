@@ -374,6 +374,11 @@ class Settings(ctx: Context) {
         p.edit().putString("logoFolder_$logoFile", folder).apply()
     }
 
+    /** Bauchbinde während der ganzen Aufnahme zeigen (statt zeitgesteuert) */
+    var lowerAlways: Boolean
+        get() = bool("lowerAlways", false)
+        set(v) = p.edit().putBoolean("lowerAlways", v).apply()
+
     /** #6 Bauchbinde */
     var lowerEnabled: Boolean
         get() = bool("lowerEnabled", false)
