@@ -213,6 +213,10 @@ class Settings(ctx: Context) {
     fun setLookPartsMask(id: Int, v: Int) { p.edit().putInt("lookParts_$id", v).apply() }
     fun lookSound(id: Int, def: Int): Int = p.getInt("lookSound_$id", def)
     fun setLookSound(id: Int, v: Int) { p.edit().putInt("lookSound_$id", v).apply() }
+    fun lookGreeting(id: Int, def: String): String = p.getString("lookGreet_$id", def) ?: def
+    fun setLookGreeting(id: Int, v: String) { p.edit().putString("lookGreet_$id", v).apply() }
+    fun lookGreetingTop(id: Int): Boolean = p.getBoolean("lookGreetTop_$id", false)
+    fun setLookGreetingTop(id: Int, v: Boolean) { p.edit().putBoolean("lookGreetTop_$id", v).apply() }
     fun lookTune(id: Int, idx: Int, def: Float): Float = p.getFloat("lookTune_${id}_$idx", def)
     fun setLookTune(id: Int, idx: Int, v: Float) { p.edit().putFloat("lookTune_${id}_$idx", v).apply() }
     var lookVolume: Int

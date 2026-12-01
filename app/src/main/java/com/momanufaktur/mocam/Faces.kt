@@ -68,7 +68,9 @@ object Faces {
     val TRIGGERS = listOf("Immer", "😊 Lächeln", "😮 Mund auf", "🤨 Brauen hoch", "😉 Zwinkern")
     private const val HOLD_MS = 2000L
 
-    val GROUPS = listOf("✏️ Gezeichnet", "😀 Emoji", "📁 Eigene")
+    /** Gruppen-Index = StickerDef.group: 0 gezeichnet, 1 Emoji, 2 Feiertage, 3 eigene */
+    val GROUPS = listOf("✏️ Gezeichnet", "😀 Emoji", "🎉 Feiertage", "📁 Eigene")
+    const val GROUP_OWN = 3
 
     private val BUILTIN: List<StickerDef> = listOf(
         d("sunglasses", "Sonnenbrille", Anchor.EYES, 1.05f, .5f, .45f),
@@ -103,8 +105,63 @@ object Faces {
         e("1f4a1", "💡 Idee", Anchor.ABOVE, .45f, .5f, .6f),
         e("2b50", "⭐ Stern", Anchor.ABOVE, .4f, .5f, .5f),
         e("1f3a7", "🎧 Kopfhörer", Anchor.EARS, 1.45f, .5f, .7f),
-        e("1f9e3", "🧣 Schal", Anchor.NECK, 1.15f, .5f, .25f)
+        e("1f9e3", "🧣 Schal", Anchor.NECK, 1.15f, .5f, .25f),
+        // ---- Feiertage ----
+        h("partyhat", "Partyhut", Anchor.HEAD, .9f, .5f, .967f),
+        h("nyglasses", "Silvesterbrille", Anchor.EYES, 1.2f, .5f, .62f),
+        h("partyhorn", "Tröte", Anchor.LIPS, .95f, .06f, .5f),
+        h("santahat", "Weihnachtsmütze", Anchor.HEAD, 1.35f, .5f, .79f),
+        h("antlers", "Rentiergeweih", Anchor.HEAD, 1.5f, .5f, .864f),
+        h("mitre", "Nikolaus-Mitra", Anchor.HEAD, .95f, .5f, .926f),
+        h("whitebeard", "Rauschebart", Anchor.LIPS, 1.2f, .5f, .26f),
+        h("bunnyears", "Hasenohren", Anchor.HEAD, 1.2f, .5f, .888f),
+        h("bunnynose", "Hasennase", Anchor.NOSE, .75f, .5f, .35f),
+        h("witchhat", "Hexenhut", Anchor.HEAD, 1.7f, .5f, .84f),
+        h("vampire", "Vampirzähne", Anchor.LIPS, .45f, .5f, .4f),
+        h("devilhorns", "Teufelshörner", Anchor.HEAD, 1.15f, .5f, .833f),
+        h("heartbopper", "Herzchen-Haarreif", Anchor.HEAD, 1.15f, .5f, .887f),
+        h("venetian", "Venezianische Maske", Anchor.EYES, 1.3f, .5f, .5f),
+        he("1f389", "🎉 Konfetti", Anchor.ABOVE, .5f), he("1f388", "🎈 Ballon", Anchor.HAIR, .45f),
+        he("1f382", "🎂 Torte", Anchor.ABOVE, .5f), he("1f381", "🎁 Geschenk", Anchor.ABOVE, .45f),
+        he("1f942", "🥂 Sekt", Anchor.ABOVE, .45f), he("1f384", "🎄 Tanne", Anchor.HAIR, .45f),
+        he("1f514", "🔔 Glocke", Anchor.HAIR, .4f), he("2744", "❄ Flocke", Anchor.HAIR, .35f),
+        he("1f385", "🎅 Weihnachtsmann", Anchor.ABOVE, .5f), he("1f98c", "🦌 Rentier", Anchor.ABOVE, .5f),
+        he("1f423", "🐣 Küken", Anchor.HAIR, .4f), he("1f95a", "🥚 Ei", Anchor.ABOVE, .35f),
+        he("1f430", "🐰 Hase", Anchor.ABOVE, .5f), he("1f498", "💘 Amor-Herz", Anchor.ABOVE, .45f),
+        he("1f383", "🎃 Kürbis", Anchor.ABOVE, .5f), he("1f987", "🦇 Fledermaus", Anchor.HAIR, .45f),
+        he("1f47b", "👻 Geist", Anchor.ABOVE, .5f), he("1f3ad", "🎭 Masken", Anchor.HAIR, .45f),
+        he("1fa85", "🪅 Piñata", Anchor.ABOVE, .5f), he("1f973", "🥳 Party", Anchor.ABOVE, .5f)
     )
+
+    private fun h(n: String, name: String, a: Anchor, w: Float, px: Float, py: Float) =
+        StickerDef("d_$n", name, "face/drawn/$n.png", null, a, w, px, py, 2)
+    private fun he(c: String, name: String, a: Anchor, w: Float) =
+        StickerDef("e_$c", name, "face/emoji/$c.png", null, a, w, .5f, .5f, 2)
+
+    /** Kommendes Jahr (ab Juli schon das nächste) – für Silvester-Brille und Neujahrs-Gruß. */
+    fun partyYear(): Int {
+        val c = java.util.Calendar.getInstance()
+        return c.get(java.util.Calendar.YEAR) + if (c.get(java.util.Calendar.MONTH) >= 6) 1 else 0
+    }
+
+    /** Silvesterbrille: Jahreszahl wird zur Laufzeit in Gold darübergeschrieben. */
+    private fun withYear(base: Bitmap): Bitmap {
+        val out = base.copy(Bitmap.Config.ARGB_8888, true)
+        val c = Canvas(out)
+        val y = partyYear().toString()
+        val sz = out.height * 0.4f
+        val shader = android.graphics.LinearGradient(0f, out.height * 0.05f, 0f, out.height * 0.42f,
+            intArrayOf(Color.rgb(255, 241, 168), Color.rgb(245, 192, 51), Color.rgb(185, 120, 27)), null,
+            android.graphics.Shader.TileMode.CLAMP)
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = sz; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+            style = Paint.Style.STROKE; strokeWidth = sz * 0.05f; color = Color.rgb(138, 90, 16)
+        }
+        val fill = Paint(stroke).apply { style = Paint.Style.FILL; this.shader = shader }
+        c.drawText(y, out.width / 2f, out.height * 0.39f, stroke)
+        c.drawText(y, out.width / 2f, out.height * 0.39f, fill)
+        return out
+    }
 
     private fun d(n: String, name: String, a: Anchor, w: Float, px: Float, py: Float) =
         StickerDef("d_$n", name, "face/drawn/$n.png", null, a, w, px, py, 0)
@@ -198,6 +255,7 @@ object Faces {
         bmpCache.getOrPut(def.id) {
             try {
                 if (def.asset != null) appCtx.assets.open(def.asset).use { BitmapFactory.decodeStream(it) }
+                    ?.let { if (def.id == "d_nyglasses") withYear(it) else it }
                 else def.file?.let { BitmapFactory.decodeFile(it) }
             } catch (e: Exception) { null }
         }
@@ -254,7 +312,7 @@ object Faces {
             Anchor.CHEEK -> .32f to .5f; Anchor.CHIN -> 1.0f to .5f; Anchor.EARS -> 1.45f to .7f
             Anchor.NECK -> 1.15f to .25f; Anchor.ABOVE -> .5f to .6f
         }
-        return StickerDef(id, name, null, f.path, a, w, .5f, py, 2)
+        return StickerDef(id, name, null, f.path, a, w, .5f, py, GROUP_OWN)
     }
 
     // ---------------- Mimik ----------------

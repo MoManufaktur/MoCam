@@ -28,8 +28,27 @@ enum class LookPart(val idx: Int, val label: String) {
     LINES(8, "Bildzeilen"), STAMP(9, "▶ PLAY + Datum"), SHIFT(10, "Farbversatz"), CURVE(11, "Gewölbter Bildschirm"),
     FRAME(12, "Polaroid-Rahmen"), GBGREEN(13, "Game-Boy-Grün"), DOTS(14, "Rasterpunkte"), OUTLINE(15, "Konturen"),
     PARTICLES(16, "Partikel"), BEHIND(17, "Partikel hinter mir"), RAYS(18, "Sonnenstrahlen"), FROST(19, "Frost am Rand"),
-    GLOW(20, "Leuchten"), GRADIENT(21, "Sonnenuntergang"), RAIN(22, "Code-Regen"), CEL(23, "Flächige Farben")
+    GLOW(20, "Leuchten"), GRADIENT(21, "Sonnenuntergang"), RAIN(22, "Code-Regen"), CEL(23, "Flächige Farben"),
+    SPRITES(24, "Schwebende Motive"), CONFETTI(25, "Konfetti"), FIREWORK(26, "Feuerwerk"), BOKEH(27, "Lichter"),
+    FOG(28, "Nebel"), STREAMERS(29, "Luftschlangen"), GREETING(30, "Grußtext"), DECOR(31, "Deko am Rand"),
+    SNOW(32, "Schneefall")
 }
+
+/**
+ * Feiertags-Look: Farbstimmung, Motiv-Partikel aus dem Feiertags-Atlas, Lichterfarben, Deko am Rand und Grußtext.
+ * Atlas-Index: 0 ✨ 1 🎈 2 🌸 3 🌷 4 ❤ 5 💖 6 💘 7 🦇 8 🌟 9 🍀 10 ☘ 11 🌹 12 🏮 13 🍬 14 ❄ 15 🎉
+ */
+data class Holiday(
+    val mul: FloatArray, val add: FloatArray, val sat: Float, val con: Float, val vig: Float,
+    /** Tempo (+ fällt, − steigt), Dichte 0..1, Größe 0..1, Schwanken */
+    val part: FloatArray = floatArrayOf(0.05f, 0.3f, 0.4f, 0.3f),
+    /** Drehen, seitliche Drift, erster Atlas-Index, Anzahl */
+    val part2: FloatArray = floatArrayOf(1f, 0f, 0f, 1f),
+    val bokeh1: FloatArray = floatArrayOf(1f, 0.8f, 0.4f), val bokeh2: FloatArray = floatArrayOf(1f, 0.3f, 0.3f),
+    val greeting: String, val font: String, val textColor: Int, val strokeColor: Int,
+    /** Deko: Emoji-Code, x (0..1), y (0..1 Unterkante), Größe (Anteil der Breite) */
+    val deco: List<Triple<String, Float, Pair<Float, Float>>> = emptyList()
+)
 
 /** Feinregler eines Looks (Wert 0..1, im Shader uP[idx]). */
 data class LookTune(val idx: Int, val label: String, val def: Float, val low: String = "", val high: String = "")
@@ -38,11 +57,12 @@ data class LookTune(val idx: Int, val label: String, val def: Float, val low: St
 data class LookDef(
     val id: Int, val name: String, val cat: Int,
     val parts: List<LookPart>, val defaults: Set<LookPart>, val sound: Int = 0, val strength: Float = 0.7f,
-    val tunes: List<LookTune> = emptyList()
+    val tunes: List<LookTune> = emptyList(),
+    val holiday: Holiday? = null
 )
 
 object Looks {
-    val CATS = listOf("🎞 Kino", "📼 Retro", "🍂 Jahreszeiten", "🌆 Stil")
+    val CATS = listOf("🎞 Kino", "📼 Retro", "🍂 Jahreszeiten", "🌆 Stil", "🎉 Feiertage")
     /** 0 = aus, 1 = Projektor, 2 = Bandrauschen */
     val SOUNDS = listOf("🔇 Aus", "🎞 Projektor", "📼 Bandrauschen")
     val SOUND_FILES = listOf(null, "projector.wav", "tape.wav")
@@ -85,7 +105,104 @@ object Looks {
             ))
     )
 
-    fun def(id: Int) = ALL.firstOrNull { it.id == id }
+
+    private fun f(vararg v: Float) = v
+    private fun d(code: String, x: Float, y: Float, size: Float) = Triple(code, x, y to size)
+    private fun hd(id: Int, name: String, parts: List<LookPart>, def: Set<LookPart>, h: Holiday) =
+        LookDef(id, name, 4, parts + listOf(LookPart.GREETING, LookPart.DECOR).filter { it !in parts }, def, 0, 0.75f, holiday = h)
+    private val W = 0xFFFFFFFF.toInt()
+
+    private val HOLIDAYS = listOf(
+        hd(18, "Silvester / Neujahr", listOf(LookPart.FIREWORK, LookPart.SPRITES, LookPart.BEHIND),
+            s(LookPart.FIREWORK, LookPart.SPRITES, LookPart.GREETING),
+            Holiday(f(0.75f, 0.8f, 1.05f), f(0f, 0f, 0.03f), 0.8f, 1.1f, 0.6f,
+                part = f(0.01f, 0.18f, 0.3f, 0.2f), part2 = f(0.5f, 0f, 0f, 1f),
+                greeting = "Frohes Neues {Jahr}!", font = "pacifico", textColor = 0xFFFFD75A.toInt(), strokeColor = 0xFF462800.toInt())),
+        hd(19, "Geburtstag", listOf(LookPart.CONFETTI, LookPart.SPRITES, LookPart.BEHIND),
+            s(LookPart.CONFETTI, LookPart.SPRITES, LookPart.GREETING),
+            Holiday(f(1.08f, 1.02f, 0.95f), f(0.03f, 0.02f, 0f), 1.25f, 1.05f, 0.15f,
+                part = f(-0.05f, 0.2f, 0.95f, 0.25f), part2 = f(0.25f, 0f, 1f, 1f),
+                greeting = "Happy Birthday!", font = "lobster", textColor = W, strokeColor = 0xFFDC2864.toInt())),
+        hd(20, "Ostern", listOf(LookPart.SPRITES, LookPart.BEHIND),
+            s(LookPart.SPRITES, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(1.05f, 1.05f, 1.0f), f(0.06f, 0.06f, 0.06f), 0.85f, 0.9f, 0.15f,
+                part = f(0.04f, 0.3f, 0.35f, 0.35f), part2 = f(1f, 0f, 2f, 1f),
+                greeting = "Frohe Ostern", font = "pacifico", textColor = W, strokeColor = 0xFF78AA3C.toInt(),
+                deco = listOf(d("1f337", 0.02f, 1f, 0.19f), d("1f95a", 0.18f, 1f, 0.13f), d("1f95a", 0.42f, 1f, 0.12f),
+                    d("1f337", 0.66f, 1f, 0.16f), d("1f423", 0.8f, 1f, 0.18f)))),
+        hd(21, "Weihnachten", listOf(LookPart.BOKEH, LookPart.SNOW, LookPart.BEHIND),
+            s(LookPart.BOKEH, LookPart.SNOW, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(1.1f, 0.98f, 0.85f), f(0.04f, 0.01f, 0f), 1.05f, 1.05f, 0.5f,
+                bokeh1 = f(1f, 0.78f, 0.35f), bokeh2 = f(1f, 0.3f, 0.3f),
+                greeting = "Frohe Weihnachten", font = "lobster", textColor = W, strokeColor = 0xFFAA141E.toInt(),
+                deco = listOf(d("1f384", 0.74f, 1f, 0.25f)))),
+        hd(22, "Nikolaus", listOf(LookPart.SNOW, LookPart.SPRITES, LookPart.BEHIND),
+            s(LookPart.SNOW, LookPart.SPRITES, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(0.95f, 0.98f, 1.08f), f(0.03f, 0.04f, 0.06f), 0.85f, 1.0f, 0.3f,
+                part = f(0.015f, 0.15f, 0.3f, 0.15f), part2 = f(0.3f, 0f, 8f, 1f),
+                greeting = "Schönen Nikolaustag", font = "lobster", textColor = W, strokeColor = 0xFFAA141E.toInt(),
+                deco = listOf(d("1f36c", 0.02f, 1f, 0.14f), d("1f36a", 0.18f, 1f, 0.12f), d("1f381", 0.78f, 1f, 0.18f)))),
+        hd(23, "Valentinstag", listOf(LookPart.SPRITES, LookPart.BOKEH, LookPart.BEHIND),
+            s(LookPart.SPRITES, LookPart.BOKEH, LookPart.GREETING),
+            Holiday(f(1.1f, 0.9f, 1.0f), f(0.08f, 0f, 0.04f), 1.05f, 0.95f, 0.25f,
+                part = f(-0.035f, 0.3f, 0.35f, 0.3f), part2 = f(0.4f, 0f, 4f, 3f),
+                bokeh1 = f(1f, 0.47f, 0.67f), bokeh2 = f(1f, 0.7f, 0.82f),
+                greeting = "Happy Valentine's", font = "pacifico", textColor = W, strokeColor = 0xFFC81E5A.toInt())),
+        hd(24, "Halloween", listOf(LookPart.FOG, LookPart.SPRITES),
+            s(LookPart.FOG, LookPart.SPRITES, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(1.05f, 0.75f, 0.9f), f(0.02f, 0f, 0.06f), 0.9f, 1.25f, 0.75f,
+                part = f(0.0f, 0.15f, 0.5f, 0.6f), part2 = f(0.2f, 0.06f, 7f, 1f),
+                greeting = "Happy Halloween", font = "creepster", textColor = 0xFFFF8C14.toInt(), strokeColor = 0xFF1E0028.toInt(),
+                deco = listOf(d("1f383", 0.01f, 1f, 0.22f), d("1f47b", 0.8f, 0.93f, 0.17f)))),
+        hd(25, "Karneval / Fasching", listOf(LookPart.CONFETTI, LookPart.STREAMERS, LookPart.BEHIND),
+            s(LookPart.CONFETTI, LookPart.STREAMERS, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(1.05f, 1.0f, 1.0f), f(0f, 0f, 0f), 1.45f, 1.1f, 0.15f,
+                greeting = "Helau & Alaaf!", font = "lobster", textColor = W, strokeColor = 0xFF1E1E8C.toInt(),
+                deco = listOf(d("1f3ad", 0.76f, 1f, 0.22f)))),
+        hd(26, "Muttertag", listOf(LookPart.SPRITES, LookPart.BOKEH, LookPart.BEHIND),
+            s(LookPart.SPRITES, LookPart.BOKEH, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(1.06f, 0.98f, 1.0f), f(0.06f, 0.03f, 0.04f), 1.05f, 0.92f, 0.2f,
+                part = f(0.035f, 0.25f, 0.35f, 0.35f), part2 = f(1f, 0f, 2f, 2f),
+                bokeh1 = f(1f, 0.75f, 0.85f), bokeh2 = f(1f, 0.92f, 0.75f),
+                greeting = "Danke, Mama!", font = "pacifico", textColor = W, strokeColor = 0xFFC8507A.toInt(),
+                deco = listOf(d("1f490", 0.74f, 1f, 0.25f), d("1f337", 0.02f, 1f, 0.16f)))),
+        hd(27, "Vatertag", listOf(LookPart.RAYS, LookPart.SPRITES),
+            s(LookPart.RAYS, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(1.1f, 1.02f, 0.88f), f(0.04f, 0.02f, 0f), 1.2f, 1.1f, 0.3f,
+                part = f(-0.03f, 0.15f, 0.3f, 0.2f), part2 = f(0.5f, 0f, 8f, 1f),
+                greeting = "Danke, Papa!", font = "lobster", textColor = W, strokeColor = 0xFF1E5096.toInt(),
+                deco = listOf(d("1f3c6", 0.02f, 1f, 0.18f), d("1f37b", 0.78f, 1f, 0.19f)))),
+        hd(28, "Sankt Martin", listOf(LookPart.SPRITES, LookPart.BOKEH, LookPart.BEHIND),
+            s(LookPart.SPRITES, LookPart.BOKEH, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(1.02f, 0.85f, 0.75f), f(0.02f, 0f, 0f), 0.95f, 1.15f, 0.7f,
+                part = f(-0.012f, 0.15f, 0.45f, 0.2f), part2 = f(0.15f, 0f, 12f, 1f),
+                bokeh1 = f(1f, 0.6f, 0.2f), bokeh2 = f(1f, 0.85f, 0.4f),
+                greeting = "Schönen Martinstag", font = "lobster", textColor = 0xFFFFE6A0.toInt(), strokeColor = 0xFF5A2800.toInt(),
+                deco = listOf(d("1f3ee", 0.04f, 1f, 0.15f), d("1f3ee", 0.42f, 1f, 0.13f), d("1f3ee", 0.8f, 1f, 0.15f)))),
+        hd(29, "Advent", listOf(LookPart.BOKEH, LookPart.SNOW, LookPart.BEHIND),
+            s(LookPart.BOKEH, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(1.1f, 0.95f, 0.8f), f(0.03f, 0.01f, 0f), 1.0f, 1.05f, 0.55f,
+                bokeh1 = f(1f, 0.75f, 0.3f), bokeh2 = f(1f, 0.55f, 0.25f),
+                greeting = "Schönen Advent", font = "lobster", textColor = 0xFFFFF0C8.toInt(), strokeColor = 0xFF7A1010.toInt(),
+                deco = listOf(d("1f332", 0.0f, 1f, 0.17f), d("1f56f", 0.2f, 1f, 0.12f), d("1f56f", 0.36f, 1f, 0.12f),
+                    d("1f56f", 0.52f, 1f, 0.12f), d("1f56f", 0.68f, 1f, 0.12f), d("1f332", 0.83f, 1f, 0.17f)))),
+        hd(30, "Hochzeit / Jahrestag", listOf(LookPart.SPRITES, LookPart.BOKEH, LookPart.BEHIND),
+            s(LookPart.SPRITES, LookPart.BOKEH, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(1.04f, 1.0f, 0.97f), f(0.07f, 0.06f, 0.06f), 0.9f, 0.88f, 0.15f,
+                part = f(0.03f, 0.22f, 0.3f, 0.35f), part2 = f(1f, 0f, 11f, 1f),
+                bokeh1 = f(1f, 0.97f, 0.9f), bokeh2 = f(1f, 0.85f, 0.75f),
+                greeting = "Alles Liebe!", font = "pacifico", textColor = W, strokeColor = 0xFFB4646E.toInt(),
+                deco = listOf(d("1f48d", 0.03f, 1f, 0.15f), d("1f490", 0.76f, 1f, 0.22f)))),
+        hd(31, "St. Patrick's Day", listOf(LookPart.SPRITES, LookPart.BEHIND),
+            s(LookPart.SPRITES, LookPart.GREETING, LookPart.DECOR),
+            Holiday(f(0.92f, 1.1f, 0.9f), f(0f, 0.04f, 0f), 1.2f, 1.05f, 0.3f,
+                part = f(0.04f, 0.28f, 0.35f, 0.35f), part2 = f(1f, 0f, 9f, 2f),
+                greeting = "Happy St. Patrick's Day", font = "lobster", textColor = W, strokeColor = 0xFF14782D.toInt(),
+                deco = listOf(d("1f308", 0.7f, 1f, 0.28f), d("1f340", 0.03f, 1f, 0.15f))))
+    )
+
+    fun def(id: Int) = ALL.firstOrNull { it.id == id } ?: HOLIDAYS.firstOrNull { it.id == id }
+    fun all() = ALL + HOLIDAYS
 
     // ---------------- gemeinsamer Zustand (Activity → GL) ----------------
 
@@ -96,6 +213,10 @@ object Looks {
     @Volatile var stampGen = 0
 
     fun init(ctx: Context) {
+        appCtx = ctx.applicationContext
+        if (holiAtlas == null) holiAtlas = try {
+            ctx.assets.open("looks/holiday.png").use { BitmapFactory.decodeStream(it) }
+        } catch (e: Exception) { null }
         if (atlas == null) atlas = try {
             ctx.assets.open("looks/particles.png").use { BitmapFactory.decodeStream(it) }
         } catch (e: Exception) { null }
@@ -141,6 +262,63 @@ object Looks {
 
     const val STAMP_ASPECT = 96f / 640f
 
+    // ---------------- Feiertage: Atlas, Deko + Grußtext ----------------
+
+    @Volatile var holiAtlas: Bitmap? = null
+    @Volatile var deco: Bitmap? = null
+    @Volatile var decoGen = 0
+    private var appCtx: Context? = null
+    private val fonts = HashMap<String, Typeface>()
+
+    private fun font(name: String): Typeface = fonts.getOrPut(name) {
+        val file = when (name) { "pacifico" -> "Pacifico-Regular.ttf"; "creepster" -> "Creepster-Regular.ttf"; else -> "Lobster-Regular.ttf" }
+        try { Typeface.createFromAsset(appCtx!!.assets, "fonts/$file") } catch (e: Exception) { Typeface.DEFAULT_BOLD }
+    }
+
+    private fun decoEmoji(code: String): Bitmap? = try {
+        appCtx?.assets?.open("looks/deco/$code.png")?.use { BitmapFactory.decodeStream(it) }
+    } catch (e: Exception) { null }
+
+    /** Grußtext mit Platzhalter {Jahr} */
+    fun greetingText(raw: String): String = raw.replace("{Jahr}", Faces.partyYear().toString())
+
+    /**
+     * Deko am Rand + Grußtext als ein Bild im Seitenverhältnis [aspect] (Breite/Höhe) des aufrechten Bildes.
+     * @param top Grußtext oben statt unten
+     */
+    fun makeDeco(def: LookDef, text: String?, top: Boolean, showDeco: Boolean, aspect: Float): Bitmap? {
+        val h = def.holiday ?: return null
+        if (text.isNullOrBlank() && (!showDeco || h.deco.isEmpty())) return null
+        val w = 720
+        val hgt = (w / aspect.coerceIn(0.3f, 3f)).roundToInt()
+        val bmp = Bitmap.createBitmap(w, hgt, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        if (showDeco) h.deco.forEach { (code, x, ys) ->
+            val e = decoEmoji(code) ?: return@forEach
+            val size = ys.second * w
+            val bottom = ys.first * hgt
+            c.drawBitmap(e, null, android.graphics.RectF(x * w, bottom - size, x * w + size, bottom),
+                Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        }
+        if (!text.isNullOrBlank()) {
+            val tf = font(h.font)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = tf; textAlign = Paint.Align.CENTER; textSize = w * 0.1f }
+            while (p.measureText(text) > w * 0.9f && p.textSize > 20f) p.textSize *= 0.93f
+            val y = if (top) hgt * 0.1f + p.textSize else hgt * (if (showDeco && h.deco.isNotEmpty()) 0.8f else 0.86f)
+            val glow = Paint(p).apply { color = h.textColor; maskFilter = android.graphics.BlurMaskFilter(p.textSize * 0.25f, android.graphics.BlurMaskFilter.Blur.NORMAL); alpha = 110 }
+            c.drawText(text, w / 2f, y, glow)
+            val st = Paint(p).apply { style = Paint.Style.STROKE; strokeWidth = p.textSize * 0.09f; color = h.strokeColor; strokeJoin = Paint.Join.ROUND }
+            c.drawText(text, w / 2f, y, st)
+            c.drawText(text, w / 2f, y, Paint(p).apply { color = h.textColor })
+        }
+        return bmp
+    }
+
+    fun setDeco(b: Bitmap?) { deco = b; decoGen++ }
+    /** aktueller Grußtext (roh, mit {Jahr}) und Position – für Fotos */
+    @Volatile var greetingRaw = ""
+    @Volatile var greetingTop = false
+
     // ---------------- Shader ----------------
 
     const val VS = """
@@ -175,8 +353,17 @@ uniform float uLook;
 uniform float uStr;
 uniform float uTextFlip;
 uniform float uStampAsp;
-uniform float uF[24];
+uniform float uF[33];
 uniform float uP[8];
+uniform sampler2D uHoli;
+uniform sampler2D uDeco;
+uniform vec3 uGm;
+uniform vec3 uGa;
+uniform vec3 uGr;
+uniform vec4 uPart;
+uniform vec4 uPart2;
+uniform vec3 uBok1;
+uniform vec3 uBok2;
 
 float h1(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float h1f(float x) { return fract(sin(x * 91.345 + 0.123) * 47453.5453); }
@@ -239,6 +426,110 @@ vec4 particles(vec2 t, float asp, float time, float kind) {
         }
     }
     return acc;
+}
+
+// Feiertags-Motive aus dem Atlas (16 Bilder): uPart = Tempo, Dichte, Größe, Schwanken; uPart2 = Drehen, Drift, Start, Anzahl
+vec4 sprites(vec2 t, float asp, float time) {
+    vec4 acc = vec4(0.0);
+    for (int L = 0; L < 3; L++) {
+        float fl = float(L);
+        float cells = 3.2 + fl * 2.2;
+        vec2 p = vec2(t.x * asp, t.y) * cells;
+        p.y -= time * uPart.x * cells * (1.0 + fl * 0.5);
+        p.x -= time * uPart2.y * cells * (1.0 + fl * 0.3);
+        p.x += sin(time * 0.8 + fl * 1.7 + p.y * 0.45) * uPart.w;
+        vec2 cell = floor(p); vec2 f = fract(p);
+        float r = h1(cell + fl * 23.0);
+        if (r < uPart.y) {
+            vec2 cen = vec2(0.3 + 0.4 * h1(cell + 3.1), 0.3 + 0.4 * h1(cell + 5.7));
+            vec2 d = f - cen;
+            float ang = sin(time * (0.6 + h1(cell + 2.2)) + r * 6.28) * uPart2.x;
+            float cs = cos(ang); float sn = sin(ang);
+            vec2 rd = vec2(cs * d.x - sn * d.y, sn * d.x + cs * d.y);
+            float size = (0.2 + 0.5 * uPart.z) * (0.75 + 0.5 * h1(cell + 4.4));
+            vec2 lp = rd / size + 0.5;
+            if (inside(lp)) {
+                float idx = uPart2.z + floor(h1(cell + 6.6) * (uPart2.w - 0.01));
+                vec4 sp = texture2D(uHoli, vec2((idx + clamp(lp.x, 0.01, 0.99)) / 16.0, clamp(lp.y, 0.01, 0.99)));
+                if (uPart.x == 0.0 && uPart2.y > 0.0) sp *= 0.6 + 0.4 * abs(sin(time * 9.0 + r * 20.0));
+                acc.rgb = acc.rgb * (1.0 - sp.a) + sp.rgb; acc.a = acc.a + sp.a * (1.0 - acc.a);
+            }
+        }
+    }
+    return acc;
+}
+
+vec3 confColor(float h) {
+    if (h < 0.2) return vec3(1.0, 0.31, 0.47);
+    if (h < 0.4) return vec3(1.0, 0.82, 0.24);
+    if (h < 0.6) return vec3(0.31, 0.78, 1.0);
+    if (h < 0.8) return vec3(0.47, 0.9, 0.47);
+    return vec3(0.78, 0.47, 1.0);
+}
+
+vec4 confetti(vec2 t, float asp, float time) {
+    vec4 acc = vec4(0.0);
+    for (int L = 0; L < 3; L++) {
+        float fl = float(L);
+        float cells = 9.0 + fl * 6.0;
+        vec2 p = vec2(t.x * asp, t.y) * cells;
+        p.y -= time * 0.12 * cells * (1.0 + fl * 0.4);
+        p.x += sin(time * 1.3 + fl + p.y * 0.6) * 0.4;
+        vec2 cell = floor(p); vec2 f = fract(p);
+        float r = h1(cell + fl * 31.0);
+        if (r < 0.55) {
+            vec2 d = f - vec2(0.3 + 0.4 * h1(cell + 1.7), 0.3 + 0.4 * h1(cell + 8.3));
+            float ang = time * (h1(cell + 2.9) - 0.5) * 6.0 + r * 6.28;
+            float cs = cos(ang); float sn = sin(ang);
+            vec2 rd = vec2(cs * d.x - sn * d.y, sn * d.x + cs * d.y);
+            float fw = 0.07 * (0.3 + 0.7 * abs(sin(time * 5.0 + r * 40.0)));
+            float a = step(abs(rd.x), fw) * step(abs(rd.y), 0.13);
+            vec3 col = confColor(h1(cell + 4.1));
+            acc.rgb = acc.rgb * (1.0 - a) + col * a; acc.a = max(acc.a, a);
+        }
+    }
+    return acc;
+}
+
+vec3 fireworks(vec2 t, float asp, float time) {
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+        float fi = float(i);
+        float period = 2.4 + fi * 0.37;
+        float tt = time + fi * 0.9;
+        float cyc = floor(tt / period);
+        float ph = fract(tt / period);
+        vec2 cen = vec2(0.15 + 0.7 * h1(vec2(cyc, fi)), 0.08 + 0.4 * h1(vec2(fi, cyc + 3.0)));
+        vec2 d = (t - cen) * vec2(asp, 1.0);
+        float dist = length(d);
+        float rad = 0.22 * (1.0 - pow(1.0 - ph, 3.0)) * (0.7 + 0.5 * h1(vec2(cyc, fi + 9.0)));
+        float ang = atan(d.y, d.x);
+        float rays = pow(max(0.0, cos(ang * 13.0 + cyc)), 12.0);
+        float ring = exp(-pow((dist - rad) / 0.018, 2.0)) * (0.35 + rays);
+        float trail = smoothstep(rad, 0.0, dist) * rays * 0.35 * step(dist, rad);
+        float fade = (1.0 - ph) * (1.0 - ph);
+        vec3 col = confColor(h1(vec2(cyc, fi + 5.0)));
+        acc += (col * 0.8 + 0.2) * (ring + trail) * fade * 1.4;
+    }
+    return acc;
+}
+
+vec3 bokeh(vec2 t, float asp, float time) {
+    vec3 acc = vec3(0.0);
+    for (int L = 0; L < 2; L++) {
+        float fl = float(L);
+        float cells = 4.0 + fl * 3.0;
+        vec2 p = vec2(t.x * asp, t.y) * cells + vec2(time * 0.03 * (fl + 1.0), sin(time * 0.2 + fl) * 0.2);
+        vec2 cell = floor(p); vec2 f = fract(p);
+        float r = h1(cell + fl * 7.0);
+        if (r < 0.6) {
+            float rad = 0.22 + 0.2 * h1(cell + 2.0);
+            float a = smoothstep(rad, rad * 0.75, length(f - vec2(0.5 + 0.2 * (h1(cell + 4.0) - 0.5), 0.5)));
+            float tw = 0.6 + 0.4 * sin(time * (1.0 + r * 2.0) + r * 20.0);
+            acc += mix(uBok1, uBok2, step(0.5, h1(cell + 9.0))) * a * 0.32 * tw;
+        }
+    }
+    return acc * (1.0 - smoothstep(0.55, 0.95, t.y) * 0.6);
 }
 
 void main() {
@@ -350,7 +641,7 @@ void main() {
         g = max(con(g, 1.45) - 0.03, 0.0);
         g += vec3(0.0, 0.025, 0.01);
     }
-    else {
+    else if (uLook < 17.5) {
         // Comic: Regler uP[0..6] (Konturen Stärke/Details, Punkte Menge/Größe, Farbe, Stufen, Helligkeit)
         float px1 = max(uSize.x, uSize.y) / 1920.0;
         float Lb = clamp(L + (uP[6] - 0.5) * 0.3, 0.0, 1.0);
@@ -379,6 +670,9 @@ void main() {
             g = mix(g, vec3(0.03), smoothstep(lo, lo + 0.1, e) * mix(0.55, 1.0, uP[0]));
         }
         g *= vec3(1.02, 1.0, 0.94);
+    }
+    else {
+        g = con(sat(c, uGr.x), uGr.y) * uGm + uGa;
     }
     c = mix(c, clamp(g, 0.0, 1.0), mix(0.45, 1.0, s));
 
@@ -460,6 +754,7 @@ void main() {
     float vig = 0.15;
     if (uLook < 2.5 || (uLook > 4.5 && uLook < 5.5) || (uLook > 6.5 && uLook < 8.5) || (uLook > 13.5 && uLook < 14.5)) vig = 0.55;
     if ((uLook > 3.5 && uLook < 4.5) || uLook > 14.5) vig = 0.35;
+    if (uLook > 17.5) vig = uGr.z;
     c *= 1.0 - vig * s * smoothstep(0.3, 0.8, length(t - 0.5) * 1.25);
 
     if (uF[22] > 0.5) {
@@ -485,6 +780,36 @@ void main() {
         if (uF[17] > 0.5 && uMaskOn > 0.5) vis = 1.0 - smoothstep(0.35, 0.75, texture2D(uMask, uMA * t + uMB).r);
         c += rain * vis * (0.7 + 0.5 * s);
     }
+    // ---- Feiertage ----
+    float behindVis = 1.0;
+    if (uF[17] > 0.5 && uMaskOn > 0.5) behindVis = 1.0 - smoothstep(0.35, 0.75, texture2D(uMask, uMA * t + uMB).r);
+    if (uF[27] > 0.5) c += bokeh(t, asp, time) * mix(0.6, 1.2, s);
+    if (uF[28] > 0.5) {
+        vec2 np = vec2(t.x * asp * 3.0 + time * 0.05, t.y * 2.5);
+        float fg = (noise(np) * 0.6 + noise(np * 2.3 - time * 0.04) * 0.4) * smoothstep(0.5, 1.0, t.y);
+        c = mix(c, vec3(0.78, 0.76, 0.88), clamp(fg * 1.7 * s, 0.0, 0.85));
+    }
+    if (uF[26] > 0.5) c += fireworks(t, asp, time) * behindVis * mix(0.6, 1.2, s);
+    if (uF[29] > 0.5) {
+        for (int k = 0; k < 4; k++) {
+            float fk = float(k);
+            float y = 0.06 + fk * 0.08 + 0.02 * sin(t.x * asp * 11.0 + fk * 1.7 + time * 1.4);
+            float a = smoothstep(0.006, 0.002, abs(t.y - y));
+            c = mix(c, confColor(fract(fk * 0.23 + 0.1)), a);
+        }
+    }
+    if (uF[32] > 0.5) {
+        vec4 sn = particles(t, asp, time, 14.0);
+        c = c * (1.0 - sn.a * behindVis) + sn.rgb * behindVis;
+    }
+    if (uF[24] > 0.5) {
+        vec4 sp = sprites(t, asp, time);
+        c = c * (1.0 - sp.a * behindVis) + sp.rgb * behindVis;
+    }
+    if (uF[25] > 0.5) {
+        vec4 cf = confetti(t, asp, time);
+        c = c * (1.0 - cf.a * behindVis) + cf.rgb * behindVis;
+    }
     if (uF[16] > 0.5) {
         vec4 pa = particles(t, asp, time, uLook);
         float vis = 1.0;
@@ -503,6 +828,12 @@ void main() {
     }
     if (outside > 0.5) c = vec3(0.0);
     if (frame > 0.5) c = vec3(0.96, 0.95, 0.92) * (0.97 + 0.03 * noise(t * uSize * 0.2));
+    if (uF[30] > 0.5) {
+        vec2 dt = t;
+        if (uTextFlip > 0.5) dt.x = 1.0 - dt.x;
+        vec4 dc = texture2D(uDeco, dt);
+        c = c * (1.0 - dc.a) + dc.rgb;
+    }
     if (uF[9] > 0.5) {
         float tx = t.x;
         if (uTextFlip > 0.5) tx = 1.0 - t.x;
@@ -603,8 +934,15 @@ void main() {
         /** Feinregler-Werte uP[0..7] */
         val tune: FloatArray = FloatArray(8) { 0.5f }
     ) {
-        val flags = FloatArray(24).also { a -> parts.forEach { if (it.idx < a.size) a[it.idx] = 1f } }
-        val needsMask get() = LookPart.BEHIND in parts && (LookPart.PARTICLES in parts || LookPart.RAIN in parts)
+        val flags = FloatArray(33).also { a ->
+            parts.forEach { if (it.idx < a.size) a[it.idx] = 1f }
+            // uF[30] = Deko-Bild aktiv (Grußtext und/oder Deko)
+            a[31] = 0f
+            a[30] = if (LookPart.GREETING in parts || LookPart.DECOR in parts) 1f else 0f
+        }
+        val holiday: Holiday? get() = def(look)?.holiday
+        val needsMask get() = LookPart.BEHIND in parts && listOf(LookPart.PARTICLES, LookPart.RAIN, LookPart.SPRITES,
+            LookPart.CONFETTI, LookPart.FIREWORK, LookPart.SNOW).any { it in parts }
     }
 }
 
@@ -619,6 +957,10 @@ class LookProgram {
     private var stampTex = 0
     private var glyphTex = 0
     private var glyphUp = false
+    private var holiTex = 0
+    private var holiUp = false
+    private var decoTex = 0
+    private var decoGen = -1
     private var atlasUp = false
     private var stampGen = -1
     private val quadPos = Looks.fbuf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
@@ -632,6 +974,8 @@ class LookProgram {
         atlasTex = Looks.tex2D()
         stampTex = Looks.tex2D()
         glyphTex = Looks.tex2D()
+        holiTex = Looks.tex2D()
+        decoTex = Looks.tex2D()
         return program != 0
     }
 
@@ -641,6 +985,9 @@ class LookProgram {
     private fun uploadStatics() {
         if (!atlasUp) Looks.atlas?.let {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, atlasTex); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, it, 0); atlasUp = true
+        }
+        if (!holiUp) Looks.holiAtlas?.let {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, holiTex); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, it, 0); holiUp = true
         }
         if (!glyphUp) Looks.glyphs?.let {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, glyphTex); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, it, 0); glyphUp = true
@@ -668,8 +1015,18 @@ class LookProgram {
      * @param ma,mb  Abbildung t → Koordinate in der Personen-Maske
      */
     fun draw(sceneTex: Int, p: Looks.Params, a: FloatArray, b: FloatArray, size: FloatArray, time: Float,
-             textFlip: Boolean, maskTex: Int, maskOn: Boolean, ma: FloatArray, mb: FloatArray) {
+             textFlip: Boolean, maskTex: Int, maskOn: Boolean, ma: FloatArray, mb: FloatArray, decoOverride: Bitmap? = null) {
         uploadStatics()
+        if (decoOverride != null) {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, decoTex); GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, decoOverride, 0); decoGen = -2
+        } else if (decoGen != Looks.decoGen) {
+            val d = Looks.deco
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, decoTex)
+            if (d != null && !d.isRecycled) GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, d, 0)
+            else GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, 1, 1, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE,
+                ByteBuffer.allocateDirect(4))
+            decoGen = Looks.decoGen
+        }
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, sceneTex)
         GLES20.glUniform1i(u("uScene"), 0)
@@ -681,7 +1038,21 @@ class LookProgram {
         GLES20.glUniform1i(u("uMask"), 3)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE4); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, glyphTex)
         GLES20.glUniform1i(u("uGlyph"), 4)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE5); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, holiTex)
+        GLES20.glUniform1i(u("uHoli"), 5)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE6); GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, decoTex)
+        GLES20.glUniform1i(u("uDeco"), 6)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        val h = p.holiday
+        if (h != null) {
+            GLES20.glUniform3f(u("uGm"), h.mul[0], h.mul[1], h.mul[2])
+            GLES20.glUniform3f(u("uGa"), h.add[0], h.add[1], h.add[2])
+            GLES20.glUniform3f(u("uGr"), h.sat, h.con, h.vig)
+            GLES20.glUniform4f(u("uPart"), h.part[0], h.part[1], h.part[2], h.part[3])
+            GLES20.glUniform4f(u("uPart2"), h.part2[0], h.part2[1], h.part2[2], h.part2[3])
+            GLES20.glUniform3f(u("uBok1"), h.bokeh1[0], h.bokeh1[1], h.bokeh1[2])
+            GLES20.glUniform3f(u("uBok2"), h.bokeh2[0], h.bokeh2[1], h.bokeh2[2])
+        }
         GLES20.glUniformMatrix2fv(u("uA"), 1, false, a, 0)
         GLES20.glUniform2f(u("uB"), b[0], b[1])
         val det = a[0] * a[3] - a[2] * a[1]
@@ -765,8 +1136,12 @@ object PhotoLook {
             GLES20.glViewport(0, 0, w, h)
             // Bitmap-Zeile 0 = oben = Textur t=0 = vUv.y 0 → t = uv (keine Drehung)
             val id = floatArrayOf(1f, 0f, 0f, 1f); val zero = floatArrayOf(0f, 0f)
+            val deco = if (p.flags[30] > 0.5f) Looks.def(p.look)?.let { d ->
+                Looks.makeDeco(d, if (LookPart.GREETING in p.parts) Looks.greetingText(Looks.greetingRaw) else null,
+                    Looks.greetingTop, LookPart.DECOR in p.parts, w.toFloat() / h.toFloat())
+            } else null
             lp.draw(sceneTex, p, id, zero, floatArrayOf(w.toFloat(), h.toFloat()), (Math.random() * 100).toFloat(),
-                false, maskTex, mask != null, id, zero)
+                false, maskTex, mask != null, id, zero, deco ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888))
             val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
             GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)

@@ -856,7 +856,36 @@ class MainActivity : AppCompatActivity() {
         fxState.look = p
         fxState.maskNeeded = p?.needsMask == true
         Looks.refreshStamp()
+        applyDeco()
         styleLookChip()
+    }
+
+    private var decoKey = ""
+
+    /** Feiertage: Deko + Grußtext passend zum aktuellen Bildformat erzeugen (nur bei Änderung). */
+    private fun applyDeco() {
+        val p = fxState.look
+        val d = p?.let { Looks.def(it.look) }
+        val h = d?.holiday
+        if (p == null || d == null || h == null || p.flags[30] < 0.5f) {
+            if (decoKey != "") { decoKey = ""; Looks.setDeco(null) }
+            return
+        }
+        val fmt = currentFormat()
+        val aspect = fmt.w.toFloat() / fmt.h.toFloat()
+        val raw = settings.lookGreeting(d.id, h.greeting)
+        val top = settings.lookGreetingTop(d.id)
+        val withText = LookPart.GREETING in p.parts
+        val withDeco = LookPart.DECOR in p.parts
+        Looks.greetingRaw = raw; Looks.greetingTop = top
+        val key = "${d.id}|$raw|$top|$withText|$withDeco|$aspect|${Faces.partyYear()}"
+        if (key == decoKey) return
+        decoKey = key
+        val text = if (withText) Looks.greetingText(raw) else null
+        bg.execute {
+            val b = Looks.makeDeco(d, text, top, withDeco, aspect)
+            runOnUiThread { if (decoKey == key) Looks.setDeco(b) }
+        }
     }
 
     private fun setLookEnabled(on: Boolean) {
@@ -878,10 +907,11 @@ class MainActivity : AppCompatActivity() {
                 setOnCheckedChangeListener { _, c -> setLookEnabled(c) }
             })
             val cur = Looks.def(settings.lookId) ?: Looks.ALL[0]
+            val allLooks = Looks.all()
             uiSection("Auswahl")
             uiChoice(Looks.CATS, lookCat.takeIf { it >= 0 } ?: cur.cat) { i -> lookCat = i; openLookEditor() }
             val cat = lookCat.takeIf { it >= 0 } ?: cur.cat
-            val inCat = Looks.ALL.filter { it.cat == cat }
+            val inCat = allLooks.filter { it.cat == cat }
             uiChoice(inCat.map { it.name }, inCat.indexOfFirst { it.id == settings.lookId }) { i ->
                 settings.lookId = inCat[i].id
                 if (!settings.lookEnabled) settings.lookEnabled = true
@@ -894,6 +924,17 @@ class MainActivity : AppCompatActivity() {
             uiSection(cur.name)
             uiSlider("Stärke", 0f, 1f, settings.lookStrength(cur.id, cur.strength)) { v ->
                 settings.setLookStrength(cur.id, v); fxState.look = currentLookParams()
+            }
+            cur.holiday?.let { h ->
+                uiSection("Grußtext")
+                uiField("Text (leer = kein Text)", settings.lookGreeting(cur.id, h.greeting)) {
+                    settings.setLookGreeting(cur.id, it); applyDeco()
+                }
+                if (h.greeting.contains("{Jahr}")) editorContent.addView(uiText("{Jahr} wird automatisch zur kommenden Jahreszahl.",
+                    10f, Color.argb(140, 255, 255, 255)))
+                uiChoice(listOf("Unten", "Oben"), if (settings.lookGreetingTop(cur.id)) 1 else 0) { i ->
+                    settings.setLookGreetingTop(cur.id, i == 1); applyDeco()
+                }
             }
             if (cur.tunes.isNotEmpty()) {
                 uiSection("Feinabstimmung")
@@ -908,11 +949,14 @@ class MainActivity : AppCompatActivity() {
             }
             val parts = lookParts(cur).toMutableSet()
             cur.parts.forEach { part ->
-                if (part == LookPart.BEHIND && LookPart.PARTICLES !in parts && LookPart.RAIN !in parts) return@forEach
+                if (part == LookPart.BEHIND && listOf(LookPart.PARTICLES, LookPart.RAIN, LookPart.SPRITES, LookPart.CONFETTI,
+                        LookPart.FIREWORK, LookPart.SNOW).none { it in parts }) return@forEach
                 editorContent.addView(SwitchCompat(this).apply {
                     text = when (part) {
                         LookPart.PARTICLES -> when (cur.id) { 11 -> "Blüten"; 12 -> "Lichtpunkte"; 13 -> "Fallende Blätter"; 14 -> "Schneefall"; else -> part.label }
-                        LookPart.BEHIND -> "… hinter mir (Personen-Erkennung)"
+                        LookPart.BEHIND -> "… Effekte hinter mir (Personen-Erkennung)"
+                        LookPart.SPRITES -> when (cur.id) { 18 -> "Funkeln"; 19 -> "Ballons"; 20, 26 -> "Blüten"; 22, 27 -> "Sterne"
+                            23 -> "Herzen"; 24 -> "Fledermäuse"; 28 -> "Laternen"; 30 -> "Rosen"; 31 -> "Kleeblätter"; else -> part.label }
                         else -> part.label
                     }
                     setTextColor(Color.WHITE)
@@ -921,7 +965,9 @@ class MainActivity : AppCompatActivity() {
                         if (c) parts += part else parts -= part
                         setLookParts(cur, parts)
                         applyLook()
-                        if (part == LookPart.PARTICLES || part == LookPart.RAIN) openLookEditor()
+                        applyDeco()
+                        if (part in listOf(LookPart.PARTICLES, LookPart.RAIN, LookPart.SPRITES, LookPart.CONFETTI,
+                                LookPart.FIREWORK, LookPart.SNOW)) openLookEditor()
                     }
                 })
             }
@@ -941,6 +987,7 @@ class MainActivity : AppCompatActivity() {
                 settings.setLookPartsMask(cur.id, -1)
                 settings.setLookSound(cur.id, cur.sound)
                 cur.tunes.forEach { t -> settings.setLookTune(cur.id, t.idx, t.def) }
+                cur.holiday?.let { h -> settings.setLookGreeting(cur.id, h.greeting); settings.setLookGreetingTop(cur.id, false) }
                 applyLook(); openLookEditor()
             }
         }
@@ -1913,7 +1960,7 @@ class MainActivity : AppCompatActivity() {
                         if (!settings.faceEnabled) setFaceEnabled(true)
                     }
                     saveFace(); openFaceEditor()
-                }, if (d.group == 2) ({
+                }, if (d.group == Faces.GROUP_OWN) ({
                     MaterialAlertDialogBuilder(this).setTitle("„${d.name}“ löschen?")
                         .setPositiveButton("Löschen") { _, _ ->
                             Faces.items = Faces.items.filter { it.id != d.id }
@@ -1927,11 +1974,11 @@ class MainActivity : AppCompatActivity() {
                 })
             }
             editorContent.addView(grid)
-            if (faceGroup == 2) {
+            if (faceGroup == Faces.GROUP_OWN) {
                 editorContent.addView(uiChip("＋ Eigenes Bild (PNG) …") { pickOwnSticker.launch("image/*") }, wrapLp(0))
                 editorContent.addView(uiText("Tipp: PNG mit durchsichtigem Hintergrund, Objekt von vorn. Lange drücken = löschen.",
                     11f, Color.argb(170, 255, 255, 255)))
-            } else if (faceGroup == 1) {
+            } else if (faceGroup == 1 || faceGroup == 2) {
                 editorContent.addView(uiText("Emoji-Grafiken: Noto Emoji von Google (Apache 2.0)", 10f, Color.argb(130, 255, 255, 255)))
             }
             editorContent.addView(uiText("Antippen = an/aus. Mehrere gleichzeitig möglich, z. B. Hut + Brille.", 11f, Color.argb(170, 255, 255, 255)))
@@ -5149,6 +5196,7 @@ class MainActivity : AppCompatActivity() {
         btnLight.visibility = if (isFrontCam || hasTorch()) View.VISIBLE else View.GONE
         btnBackground.text = if (settings.bgEnabled) "🖼 Hintergrund an" else "🖼 Hintergrund aus"
         btnFace.text = if (settings.faceEnabled) "🥸 Effekte an" else "🥸 Effekte aus"
+        applyDeco()
         styleLookChip()
         btnFlash.visibility = if (isFrontCam || videoMode) View.GONE else View.VISIBLE
         btnLight.text = if (isFrontCam) { if (lightMode) "💡 Licht an" else "💡 Licht" }
