@@ -5098,7 +5098,8 @@ class MainActivity : AppCompatActivity() {
         btnVoice.text = if (settings.voiceTrigger) "🗣 Sprache an" else "🗣 Sprache aus"
         updateStatus()
         btnLower.text = if (settings.lowerEnabled) "🪪 Bauchbinde an" else "🪪 Bauchbinde aus"
-        btnLower.visibility = View.VISIBLE
+        // Logo, Bauchbinde, Prompter, Hintergrund, Effekte: jetzt unten in der Filterleiste
+        for (b in listOf(btnLower, btnLogo, btnBackground, btnFace, btnPrompter)) b.visibility = View.GONE
         // Bauchbinde aktiv → in der Vorschau immer sichtbar; während der Aufnahme so, wie sie eingebrannt wird
         val lowerStatic = settings.lowerEnabled && (recording == null || !videoMode || settings.lowerAlways)
         fxState.lowerAlways = settings.lowerEnabled && settings.lowerAlways
@@ -5126,7 +5127,6 @@ class MainActivity : AppCompatActivity() {
         btnFormat.text = "▭ " + currentFormat().label
         btnSettings.text = "⚙️"
         btnPrompter.text = if (prompterActive()) "📜 Prompter an" else "📜 Prompter"
-        btnPrompter.visibility = if (videoMode) View.VISIBLE else View.GONE
 
         btnQuality.visibility = if (videoMode) View.VISIBLE else View.GONE
         btnAudio.visibility = if (videoMode) View.VISIBLE else View.GONE
