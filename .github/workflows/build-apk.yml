@@ -2,6 +2,7 @@ name: APK bauen
 
 on:
   push:
+    branches-ignore: [stats]
   workflow_dispatch:
 
 permissions:
@@ -49,6 +50,8 @@ jobs:
         run: |
           cp app/build/outputs/apk/debug/*.apk MoCam.apk
           VERSION=1.1.${{ github.run_number }}
+          # Download-Zähler der bisherigen Version sichern, bevor sie ersetzt wird (Zähler beginnt sonst bei 0)
+          GITHUB_TOKEN=${{ github.token }} tools/download_stats.sh vor-neuer-version || echo "Statistik übersprungen"
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest MoCam.apk --target "${{ github.sha }}" --latest \
             --title "MoCam $VERSION" \
