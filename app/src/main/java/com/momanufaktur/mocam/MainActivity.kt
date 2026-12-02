@@ -3404,6 +3404,120 @@ class MainActivity : AppCompatActivity() {
         return out.sortedByDescending { it.date }.take(limit)
     }
 
+    // =====================================================================
+    // Galerie: lange drücken → Verschieben / Löschen
+    // =====================================================================
+
+    /** Aktion, die nach einer Android-Bestätigung (fremde/ältere Datei) wiederholt wird. */
+    private var pendingMediaAction: (() -> Unit)? = null
+    private val mediaConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val a = pendingMediaAction
+        pendingMediaAction = null
+        if (r.resultCode == RESULT_OK) a?.invoke() else toast("Abgebrochen")
+    }
+
+    /** Führt [action] aus; verlangt Android eine Bestätigung, wird gefragt und danach wiederholt. */
+    private fun withMediaConsent(action: () -> Unit) {
+        try {
+            action()
+        } catch (e: SecurityException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && e is android.app.RecoverableSecurityException) {
+                pendingMediaAction = action
+                mediaConsent.launch(androidx.activity.result.IntentSenderRequest.Builder(
+                    e.userAction.actionIntent.intentSender).build())
+            } else {
+                toast("Keine Berechtigung für diese Datei")
+            }
+        }
+    }
+
+    private fun mediaOptions(item: RecentItem) {
+        val what = if (item.isVideo) "Video" else "Foto"
+        val where = item.folder.ifEmpty { "MoCam (ohne Projekt)" }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("$what · 📁 $where")
+            .setItems(arrayOf("📁 In anderes Projekt verschieben", "🗑 $what löschen")) { _, which ->
+                when (which) {
+                    0 -> chooseTargetFolder(item)
+                    1 -> confirmDelete(item)
+                }
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    private fun chooseTargetFolder(item: RecentItem) {
+        // Alle bekannten Projektordner: angelegte Ordner + Ordner der Logos + Ordner in der Galerie
+        val known = (settings.folders + settings.allLogoFolders() + queryFoldersCached).filter { it.isNotBlank() }
+            .toSortedSet(String.CASE_INSENSITIVE_ORDER).toMutableList()
+        val targets = (listOf("") + known).filter { it != item.folder }
+        val labels = targets.map { "📁 " + it.ifEmpty { "MoCam (ohne Projekt)" } } + "＋ Neuer Ordner …"
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Verschieben nach …")
+            .setItems(labels.toTypedArray()) { _, i ->
+                if (i == targets.size) {
+                    val input = EditText(this).apply { hint = "Ordnername" }
+                    MaterialAlertDialogBuilder(this).setTitle("Neuer Projektordner").setView(input)
+                        .setPositiveButton("Verschieben") { _, _ ->
+                            val name = MediaStoreUtil.sanitizeFolder(input.text.toString())
+                            if (name.isBlank()) toast("Bitte einen Namen eingeben")
+                            else { settings.folders = settings.folders + name; moveMedia(item, name) }
+                        }
+                        .setNegativeButton("Abbrechen", null).show()
+                } else moveMedia(item, targets[i])
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
+    private var queryFoldersCached: Set<String> = emptySet()
+
+    private fun moveMedia(item: RecentItem, folder: String) {
+        val sub = if (folder.isBlank()) MediaStoreUtil.FOLDER else "${MediaStoreUtil.FOLDER}/$folder"
+        withMediaConsent {
+            val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val base = if (item.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+                val cv = android.content.ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, "$base/$sub/") }
+                contentResolver.update(item.uri, cv, null, null) > 0
+            } else {
+                // Vor Android 10: Datei umbenennen und Medienbibliothek nachziehen
+                val path = contentResolver.query(item.uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
+                    ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                if (path == null) false else {
+                    val src = File(path)
+                    val dir = File(Environment.getExternalStoragePublicDirectory(
+                        if (item.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES), sub).apply { mkdirs() }
+                    val dst = File(dir, src.name)
+                    src.renameTo(dst) && contentResolver.update(item.uri,
+                        android.content.ContentValues().apply { put(MediaStore.MediaColumns.DATA, dst.path) }, null, null) > 0
+                }
+            }
+            toast(if (ok) "Verschoben nach 📁 ${folder.ifEmpty { "MoCam" }}" else "Verschieben hat nicht geklappt")
+            if (ok) openRecent()
+        }
+    }
+
+    private fun confirmDelete(item: RecentItem) {
+        val what = if (item.isVideo) "Video" else "Foto"
+        MaterialAlertDialogBuilder(this)
+            .setTitle("$what löschen?")
+            .setMessage("Das $what wird endgültig vom Handy gelöscht.")
+            .setPositiveButton("Löschen") { _, _ ->
+                withMediaConsent {
+                    val ok = contentResolver.delete(item.uri, null, null) > 0
+                    toast(if (ok) "$what gelöscht" else "Löschen hat nicht geklappt")
+                    if (ok) {
+                        if (item.uri == lastMediaUri) {
+                            lastMediaUri = null; galleryThumb.setImageDrawable(null); shareBar.visibility = View.GONE
+                        }
+                        openRecent()
+                    }
+                }
+            }
+            .setNegativeButton("Abbrechen", null)
+            .show()
+    }
+
     private fun openRecent() {
         if (recording != null) return
         recentContent.removeAllViews()
@@ -3440,6 +3554,7 @@ class MainActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 val folders = all.map { it.folder }.distinct().sortedBy { it.lowercase() }
+                queryFoldersCached = folders.toSet()
                 if (recentFolder != null && recentFolder !in folders) recentFolder = null
                 fun styleChip(v: TextView, on: Boolean) {
                     v.setBackgroundResource(if (on) R.drawable.chip_bg_selected else R.drawable.chip_bg)
@@ -3471,7 +3586,7 @@ class MainActivity : AppCompatActivity() {
                         (recentType == 0 || (recentType == 2) == it.isVideo) && (recentFolder == null || it.folder == recentFolder)
                     }.take(90)
                     info.text = if (items.isEmpty()) "Keine Aufnahmen für diesen Filter."
-                        else "${items.size} Aufnahmen · Tippen = teilen, ▶ = abspielen"
+                        else "${items.size} Aufnahmen · Tippen = teilen, ▶ = abspielen, lange drücken = verschieben/löschen"
                     fillRecentGrid(grid, items, info, actions, actionRow)
                 }
                 buildFilters()
@@ -3533,6 +3648,7 @@ class MainActivity : AppCompatActivity() {
                         }, wrapLp())
                         actions.visibility = View.VISIBLE
                     }
+                    frame.setOnLongClickListener { mediaOptions(item); true }
                     frames += frame
                     row?.addView(frame)
                     bg.execute {

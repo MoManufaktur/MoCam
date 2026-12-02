@@ -347,6 +347,10 @@ class Settings(ctx: Context) {
         get() = p.getStringSet("folders", emptySet()) ?: emptySet()
         set(v) = p.edit().putStringSet("folders", HashSet(v)).apply()
 
+    /** Alle Ordner, die einem Logo-Projekt zugeordnet sind. */
+    fun allLogoFolders(): Set<String> =
+        p.all.filterKeys { it.startsWith("logoFolder_") }.values.mapNotNull { it as? String }.filter { it.isNotBlank() }.toSet()
+
     fun folderForLogo(logoFile: String?): String =
         if (logoFile == null) "" else p.getString("logoFolder_$logoFile", "") ?: ""
 
