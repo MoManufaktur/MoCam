@@ -2,7 +2,8 @@ name: APK bauen
 
 on:
   push:
-    branches-ignore: [stats]
+    branches-ignore: [stats, gh-pages]
+    paths-ignore: ['marketing/**']
   workflow_dispatch:
 
 permissions:
