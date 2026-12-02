@@ -1,11 +1,11 @@
 # MoCam – Download-Statistik
 
-Stand: 02.12.2026 19:20 UTC · automatisch alle 6 Stunden und vor jeder neuen Version
+Stand: 02.12.2026 19:32 UTC · automatisch alle 6 Stunden und vor jeder neuen Version
 
 | Kennzahl | Wert |
 | --- | --- |
 | Downloads gesamt (alle Versionen) | **2** |
-| Aktuelle Version | MoCam 1.1.88 |
+| Aktuelle Version | MoCam 1.1.89 |
 | Downloads der aktuellen Version | 0 |
 | Neue Downloads in den letzten 7 Tagen | 2 |
 
@@ -22,6 +22,7 @@ Stand: 02.12.2026 19:20 UTC · automatisch alle 6 Stunden und vor jeder neuen Ve
 
 | Version | Downloads | veröffentlicht |
 | --- | ---: | --- |
+| MoCam 1.1.89 | 0 | 2026-12-02 |
 | MoCam 1.1.85 | 1 | 2026-12-01 |
 | MoCam 1.1.84 | 1 | 2026-12-01 |
 
