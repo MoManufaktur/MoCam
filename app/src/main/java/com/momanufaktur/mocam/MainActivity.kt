@@ -1107,6 +1107,17 @@ class MainActivity : AppCompatActivity() {
 
         var bound: Camera? = null
         if (videoMode) {
+            // Bildstabilisator: was meldet diese Kamera?
+            val camInfo = try { base.filter(provider.availableCameraInfos).firstOrNull() } catch (e: Exception) { null }
+            val eisOk = try { camInfo != null && Recorder.getVideoCapabilities(camInfo).isStabilizationSupported } catch (e: Throwable) { false }
+            val oisOk = try {
+                camInfo != null && androidx.camera.camera2.interop.Camera2CameraInfo.from(camInfo)
+                    .getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+                    ?.contains(android.hardware.camera2.CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
+            } catch (e: Throwable) { false }
+            stabSupport = eisOk to oisOk
+            var useStab = settings.stabilization
+            @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
             fun makeVc(withFps: Boolean): VideoCapture<Recorder> {
                 val q = qualities[settings.qualityIndex.coerceIn(0, qualities.size - 1)].first
                 val rb = Recorder.Builder()
@@ -1117,6 +1128,12 @@ class MainActivity : AppCompatActivity() {
                 val vb = VideoCapture.Builder(rb.build())
                 // #9 Bildrate
                 if (withFps && settings.fps > 0) vb.setTargetFrameRate(android.util.Range(settings.fps, settings.fps))
+                if (useStab) {
+                    if (eisOk) vb.setVideoStabilizationEnabled(true)
+                    if (oisOk) androidx.camera.camera2.interop.Camera2Interop.Extender(vb).setCaptureRequestOption(
+                        android.hardware.camera2.CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                        android.hardware.camera2.CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
+                }
                 return vb.build()
             }
             var vc = runningVc ?: makeVc(true)
@@ -1140,6 +1157,15 @@ class MainActivity : AppCompatActivity() {
                 ?: tryBind(provider, base, splitGroup(false))
                 ?: tryBind(provider, base, videoOnlyGroup(true))
                 ?: tryBind(provider, base, videoOnlyGroup(false))
+            if (bound == null && runningVc == null && useStab && (eisOk || oisOk)) {
+                // Stabilisator lässt sich mit dieser Kombination nicht starten → ohne erneut versuchen
+                useStab = false
+                stabSupport = false to false
+                vc = makeVc(true)
+                videoCapture = vc
+                bound = tryBind(provider, base, splitGroup(true)) ?: tryBind(provider, base, splitGroup(false))
+                if (bound != null) toast("Bildstabilisator mit diesen Einstellungen nicht möglich – ohne gestartet")
+            }
             if (bound == null && runningVc == null && settings.fps > 0) {
                 // Bildrate nicht unterstützt -> ohne feste Bildrate erneut versuchen
                 toast("${settings.fps} fps wird von dieser Kamera nicht unterstützt – automatisch")
@@ -1715,9 +1741,36 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Grundeinstellungen je Kamera: Frontkamera spiegeln, Ausrichtung von Logo und Videobild. */
+    /** Zuletzt erkannte Unterstützung: elektronisch (EIS) to optisch (OIS) */
+    private var stabSupport: Pair<Boolean, Boolean>? = null
+
+    private fun stabInfo(): String {
+        val s = stabSupport ?: return "Unterstützung wird beim nächsten Videostart geprüft."
+        return when {
+            s.first && s.second -> "Diese Kamera: elektronisch ✓ · optisch ✓"
+            s.first -> "Diese Kamera: elektronisch ✓ · optisch ✗"
+            s.second -> "Diese Kamera: optisch ✓ · elektronisch ✗"
+            else -> "Diese Kamera meldet keinen Stabilisator, den Apps nutzen dürfen."
+        }
+    }
+
     private fun openBaseEditor() {
         val front = isFrontCam
         openEditor("🔧 Grundeinstellungen") {
+            uiSection("Bildstabilisator (Video)")
+            editorContent.addView(SwitchCompat(this).apply {
+                text = "Bildstabilisator beim Filmen"
+                setTextColor(Color.WHITE)
+                isChecked = settings.stabilization
+                setOnCheckedChangeListener { _, c ->
+                    settings.stabilization = c
+                    if (videoMode && recording == null) bindCamera()
+                    editorContent.postDelayed({ editorReturn = null; openBaseEditor() }, 600)
+                }
+            })
+            editorContent.addView(uiText(stabInfo() + "\nDer elektronische Stabilisator schneidet das Bild leicht zu " +
+                "(etwas engerer Bildausschnitt).", 11f, Color.argb(170, 255, 255, 255)))
+            uiSection("Ausrichtung")
             editorContent.addView(uiText("Aktuell: " + (if (front) "Frontkamera" else "Rückkamera") +
                 " – mit „⟲“ die andere Kamera einstellen.", 12f, Color.argb(200, 255, 255, 255)))
             editorContent.addView(uiChip("⟲ Kamera wechseln") {

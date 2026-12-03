@@ -121,6 +121,11 @@ class Settings(ctx: Context) {
         set(v) = p.edit().putInt("photoFormat", v).apply()
 
     /** Frontkamera gespiegelt (wie Spiegel) oder ungespiegelt aufnehmen/anzeigen. */
+    /** Bildstabilisator beim Filmen (elektronisch/optisch, sofern die Kamera es unterstützt) */
+    var stabilization: Boolean
+        get() = bool("stabilization", true)
+        set(v) = p.edit().putBoolean("stabilization", v).apply()
+
     var frontMirror: Boolean
         get() = bool("frontMirror", false)
         set(v) = p.edit().putBoolean("frontMirror", v).apply()
