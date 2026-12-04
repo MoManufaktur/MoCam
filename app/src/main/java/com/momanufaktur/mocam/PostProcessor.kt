@@ -56,6 +56,8 @@ class PostProcessor(private val ctx: Context) {
         val lowerStyle: LowerThirdStyle? = null,
         val lowerSec: Int = 5,
         /** Look-Geräusch aus assets/sfx (z. B. Projektor), läuft in Schleife unter dem Video */
+        /** Rauschentfernung: 0 aus, 1 leicht, 2 mittel, 3 stark */
+        val denoise: Int = 0,
         val sfx: String? = null,
         val sfxVol: Float = 0.7f
     )
@@ -159,7 +161,7 @@ class PostProcessor(private val ctx: Context) {
             main.post { onDone?.invoke(null, "Keine Sprache erkannt – keine Untertitel") }
         }
         val lowerOverlay = buildLowerOverlay(job)
-        if (!burn && lowerOverlay == null && job.intro == null && job.outro == null && job.sfx == null) {
+        if (!burn && lowerOverlay == null && job.intro == null && job.outro == null && job.sfx == null && job.denoise == 0) {
             // Nichts am Video zu ändern – ggf. nur die .srt-Datei neben das Original legen
             if (srt) bg.execute {
                 val ok = try { saveSrt(displayName(job.input), job.folder, toSrt(captions)) } catch (t: Throwable) {
@@ -186,8 +188,9 @@ class PostProcessor(private val ctx: Context) {
         lowerOverlay?.let { overlays += it }
         if (burn) overlays += CaptionOverlay(captions, job.subStyle)
         if (overlays.isNotEmpty()) mainEffects += OverlayEffect(overlays)
+        val mainAudio = if (job.denoise > 0) listOf<androidx.media3.common.audio.AudioProcessor>(Denoiser(job.denoise)) else emptyList()
         items += EditedMediaItem.Builder(MediaItem.fromUri(job.input))
-            .setEffects(Effects(emptyList(), mainEffects)).build()
+            .setEffects(Effects(mainAudio, mainEffects)).build()
 
         job.outro?.let { items += clipItem(it, job.outroImageSec, fit) }
 
@@ -234,6 +237,10 @@ class PostProcessor(private val ctx: Context) {
                         }
                         if (uri != null) {
                             try { ctx.contentResolver.delete(job.input, null, null) } catch (_: Exception) { }
+                            // Für das Galerie-Vorschaubild: wo beginnt die eigentliche Aufnahme (nach dem Intro)?
+                            val introSec = job.intro?.let { if (isImage(it)) job.introImageSec.toDouble() else durationSec(Uri.fromFile(it)) } ?: 0.0
+                            if (introSec > 0) ctx.getSharedPreferences("mocam_meta", Context.MODE_PRIVATE).edit()
+                                .putFloat("intro_$uri", introSec.toFloat()).apply()
                         }
                         main.post {
                             val took = if (tRecognizeMs > 0) " (Untertitel ${tRecognizeMs / 1000} s, Bearbeiten ${exportMs / 1000} s)" else ""

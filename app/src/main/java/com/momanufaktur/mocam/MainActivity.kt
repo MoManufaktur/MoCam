@@ -1720,22 +1720,62 @@ class MainActivity : AppCompatActivity() {
     private fun playClip(file: File, title: String) = playVideo(Uri.fromFile(file), title, dp(320))
 
     /** Kleiner Video-Player im Dialog (für Intro/Outro und die Galerie). */
-    private fun playVideo(uri: Uri, title: String, height: Int = (resources.displayMetrics.heightPixels * 0.6f).toInt()) {
+    private fun playVideo(uri: Uri, title: String, height: Int = (resources.displayMetrics.heightPixels * 0.55f).toInt()) {
         val video = android.widget.VideoView(this)
-        val box = android.widget.FrameLayout(this).apply {
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            addView(video, android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT, height, Gravity.CENTER))
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(4))
         }
+        val vf = android.widget.FrameLayout(this)
+        vf.addView(video, android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT, height, Gravity.CENTER))
+        box.addView(vf)
+        // Steuerung: Start/Pause, Positions-Regler, Zeit
+        val ctrl = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(6), 0, 0) }
+        val playBtn = TextView(this).apply {
+            text = "⏸"; textSize = 20f; gravity = Gravity.CENTER
+            setTextColor(getColor(R.color.accent))
+        }
+        val seek = SeekBar(this).apply { max = 1000 }
+        val time = TextView(this).apply { text = "0:00 / 0:00"; textSize = 12f; setTextColor(Color.GRAY) }
+        ctrl.addView(playBtn, LinearLayout.LayoutParams(dp(44), dp(44)))
+        ctrl.addView(seek, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        ctrl.addView(time)
+        box.addView(ctrl)
         val dlg = MaterialAlertDialogBuilder(this)
             .setTitle("▶ $title")
             .setView(box)
             .setPositiveButton("Schließen", null)
             .create()
-        dlg.setOnDismissListener { video.stopPlayback() }
-        video.setMediaController(android.widget.MediaController(this).also { it.setAnchorView(video) })
+        var dragging = false
+        val ticker = object : Runnable {
+            override fun run() {
+                val d = video.duration
+                if (d > 0) {
+                    if (!dragging) seek.progress = (1000L * video.currentPosition / d).toInt()
+                    time.text = fmtDur(video.currentPosition.toLong()) + " / " + fmtDur(d.toLong())
+                }
+                playBtn.text = if (video.isPlaying) "⏸" else "▶"
+                video.postDelayed(this, 200)
+            }
+        }
+        playBtn.setOnClickListener { if (video.isPlaying) video.pause() else video.start() }
+        vf.setOnClickListener { if (video.isPlaying) video.pause() else video.start() }
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                if (fromUser && video.duration > 0) {
+                    val pos = (video.duration.toLong() * p / 1000).toInt()
+                    video.seekTo(pos)
+                    time.text = fmtDur(pos.toLong()) + " / " + fmtDur(video.duration.toLong())
+                }
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) { dragging = true }
+            override fun onStopTrackingTouch(sb: SeekBar?) { dragging = false }
+        })
+        dlg.setOnDismissListener { video.removeCallbacks(ticker); video.stopPlayback() }
         video.setVideoURI(uri)
-        video.setOnPreparedListener { video.start() }
+        video.setOnPreparedListener { mp -> mp.setOnSeekCompleteListener { }; video.start(); video.post(ticker) }
+        video.setOnCompletionListener { seek.progress = 1000; playBtn.text = "▶" }
         video.setOnErrorListener { _, _, _ -> toast("Video kann nicht abgespielt werden"); true }
         dlg.show()
     }
@@ -1757,6 +1797,12 @@ class MainActivity : AppCompatActivity() {
     private fun openBaseEditor() {
         val front = isFrontCam
         openEditor("🔧 Grundeinstellungen") {
+            uiSection("Hintergrundgeräusche entfernen (Video)")
+            uiChoice(listOf("Aus", "Leicht", "Mittel", "Stark"), settings.denoise.coerceIn(0, 3)) { i -> settings.denoise = i }
+            editorContent.addView(uiText("Senkt gleichmäßige Geräusche wie Lüfter, Brummen, Wind oder Straßenlärm, " +
+                "die Stimme bleibt. Läuft nach der Aufnahme in der Nachbearbeitung. Leicht = natürlich, " +
+                "Stark = fast still zwischen den Sätzen (kann die Stimme etwas dünner klingen lassen).",
+                11f, Color.argb(170, 255, 255, 255)))
             uiSection("Bildstabilisator (Video)")
             editorContent.addView(SwitchCompat(this).apply {
                 text = "Bildstabilisator beim Filmen"
@@ -3411,7 +3457,7 @@ class MainActivity : AppCompatActivity() {
     // =====================================================================
 
     /** folder = Projektordner unter MoCam ("" = direkt in MoCam). */
-    private data class RecentItem(val uri: Uri, val isVideo: Boolean, val date: Long, val folder: String = "")
+    private data class RecentItem(val uri: Uri, val isVideo: Boolean, val date: Long, val folder: String = "", val durationMs: Long = 0)
 
     /** Projektordner aus dem Speicherpfad lesen: …/MoCam/<Ordner>/… */
     private fun folderOf(path: String?): String {
@@ -3440,14 +3486,17 @@ class MainActivity : AppCompatActivity() {
             try {
                 val pathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) MediaStore.MediaColumns.RELATIVE_PATH
                     else MediaStore.MediaColumns.DATA
-                contentResolver.query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, pathCol),
+                val proj = mutableListOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, pathCol)
+                if (isVideo) proj += MediaStore.Video.VideoColumns.DURATION
+                contentResolver.query(collection, proj.toTypedArray(),
                     sel, args, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { c ->
                     var n = 0
                     while (c.moveToNext() && n < limit) {
                         val path = c.getString(2).let { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) it else it }
                         // RELATIVE_PATH endet mit "/", daher dort einen Platzhalter anhängen
                         val folder = folderOf(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) (path ?: "") + "x" else path)
-                        out += RecentItem(android.content.ContentUris.withAppendedId(collection, c.getLong(0)), isVideo, c.getLong(1), folder)
+                        val dur = if (isVideo && !c.isNull(3)) c.getLong(3) else 0L
+                        out += RecentItem(android.content.ContentUris.withAppendedId(collection, c.getLong(0)), isVideo, c.getLong(1), folder, dur)
                         n++
                     }
                 }
@@ -3559,6 +3608,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Löschen") { _, _ ->
                 withMediaConsent {
                     val ok = contentResolver.delete(item.uri, null, null) > 0
+                    if (ok) setMark(item.uri, null)
                     toast(if (ok) "$what gelöscht" else "Löschen hat nicht geklappt")
                     if (ok) {
                         if (item.uri == lastMediaUri) {
@@ -3595,6 +3645,10 @@ class MainActivity : AppCompatActivity() {
         val folderRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
         folderScroll.addView(folderRow)
         recentContent.addView(folderScroll)
+        val markScroll = android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; visibility = View.GONE }
+        val markRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
+        markScroll.addView(markRow)
+        recentContent.addView(markScroll)
 
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
         recentContent.addView(grid)
@@ -3622,6 +3676,22 @@ class MainActivity : AppCompatActivity() {
                         styleChip(c, recentType == i)
                         typeRow.addView(c, wrapLp(6))
                     }
+                    typeRow.addView(uiChip(if (settings.galleryList) "▦ Kacheln" else "☰ Liste") {
+                        settings.galleryList = !settings.galleryList; buildFilters(); fill()
+                    }, wrapLp(6))
+                    // Markierungen
+                    markRow.removeAllViews()
+                    val used = all.mapNotNull { markOf(it.uri) }.distinct()
+                    markScroll.visibility = if (used.isEmpty()) View.GONE else View.VISIBLE
+                    if (recentMark != null && recentMark != "*" && recentMark !in used) recentMark = null
+                    val allM = uiChip("Alle") { recentMark = null; buildFilters(); fill() }
+                    styleChip(allM, recentMark == null); markRow.addView(allM, wrapLp(6))
+                    val anyM = uiChip("Markiert") { recentMark = "*"; buildFilters(); fill() }
+                    styleChip(anyM, recentMark == "*"); markRow.addView(anyM, wrapLp(6))
+                    MARKS.filter { it in used }.forEach { m ->
+                        val c = uiChip(m) { recentMark = m; buildFilters(); fill() }
+                        styleChip(c, recentMark == m); markRow.addView(c, wrapLp(6))
+                    }
                     folderRow.removeAllViews()
                     folderScroll.visibility = if (folders.size > 1) View.VISIBLE else View.GONE
                     val allC = uiChip("Alle Projekte") { recentFolder = null; buildFilters(); fill() }
@@ -3637,14 +3707,152 @@ class MainActivity : AppCompatActivity() {
                     grid.removeAllViews()
                     actions.visibility = View.GONE
                     val items = all.filter {
-                        (recentType == 0 || (recentType == 2) == it.isVideo) && (recentFolder == null || it.folder == recentFolder)
-                    }.take(90)
+                        (recentType == 0 || (recentType == 2) == it.isVideo) && (recentFolder == null || it.folder == recentFolder) &&
+                            (recentMark == null || (recentMark == "*" && markOf(it.uri) != null) || markOf(it.uri) == recentMark)
+                    }.take(120)
                     info.text = if (items.isEmpty()) "Keine Aufnahmen für diesen Filter."
-                        else "${items.size} Aufnahmen · Tippen = teilen, ▶ = abspielen, lange drücken = verschieben/löschen"
-                    fillRecentGrid(grid, items, info, actions, actionRow)
+                        else "${items.size} Aufnahmen · Tippen = teilen, ▶ = abspielen, ☆ = markieren, lange drücken = verschieben/löschen"
+                    if (settings.galleryList) fillRecentList(grid, items, info, actions, actionRow)
+                    else fillRecentGrid(grid, items, info, actions, actionRow)
                 }
                 buildFilters()
                 fill()
+            }
+        }
+    }
+
+    // ---------------- Galerie: Markierungen, Datum, Vorschaubild, Liste ----------------
+
+    private val MARKS = listOf("⭐", "❤️", "🔥", "✅", "📌", "💡", "🎬", "👍")
+    private var recentMark: String? = null   // null = alle, "*" = alle markierten, sonst Symbol
+    private val markPrefs by lazy { getSharedPreferences("mocam_marks", MODE_PRIVATE) }
+
+    private fun markOf(uri: Uri): String? = markPrefs.getString(uri.toString(), null)
+    private fun setMark(uri: Uri, m: String?) {
+        markPrefs.edit().apply { if (m == null) remove(uri.toString()) else putString(uri.toString(), m) }.apply()
+    }
+
+    /** Knopf oben rechts: zeigt die Markierung (oder ☆), Tippen = Symbol wählen. */
+    private fun markButton(item: RecentItem): TextView = TextView(this).apply {
+        fun show() {
+            val m = markOf(item.uri)
+            text = m ?: "☆"
+            setTextColor(if (m == null) Color.argb(220, 255, 255, 255) else Color.WHITE)
+        }
+        show()
+        textSize = 17f
+        gravity = Gravity.CENTER
+        setBackgroundResource(R.drawable.round_btn)
+        contentDescription = "Markieren"
+        setOnClickListener {
+            val labels = MARKS.toTypedArray<CharSequence>() + "✕ Markierung entfernen"
+            MaterialAlertDialogBuilder(this@MainActivity).setTitle("Markieren")
+                .setItems(labels) { _, i ->
+                    setMark(item.uri, MARKS.getOrNull(i)); show()
+                }.show()
+        }
+    }
+
+    private fun shortDate(sec: Long): String =
+        java.text.SimpleDateFormat("dd.MM.yy HH:mm", java.util.Locale.GERMAN).format(java.util.Date(sec * 1000))
+
+    private fun longDate(sec: Long): String =
+        java.text.SimpleDateFormat("EEE, dd.MM.yyyy · HH:mm 'Uhr'", java.util.Locale.GERMAN).format(java.util.Date(sec * 1000))
+
+    private fun fmtDur(ms: Long): String {
+        val s = ms / 1000
+        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    }
+
+    /**
+     * Vorschaubild: bei Videos das erste Bild der eigentlichen Aufnahme (nach einem Intro),
+     * im Cache gespeichert. Fotos wie bisher.
+     */
+    private fun startThumb(item: RecentItem): android.graphics.Bitmap? {
+        if (!item.isVideo) return MediaStoreUtil.loadThumbnail(this, item.uri, false)
+        val id = try { android.content.ContentUris.parseId(item.uri) } catch (e: Exception) { -1L }
+        val dir = File(cacheDir, "thumbs").apply { mkdirs() }
+        val f = File(dir, "v_${id}_${item.date}.jpg")
+        if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.path)?.let { return it }
+        val intro = getSharedPreferences("mocam_meta", MODE_PRIVATE).getFloat("intro_${item.uri}", 0f)
+        val atUs = ((intro + 0.3f) * 1_000_000L).toLong()
+        val b = try {
+            android.media.MediaMetadataRetriever().run {
+                setDataSource(this@MainActivity, item.uri)
+                val bmp = if (Build.VERSION.SDK_INT >= 27)
+                    getScaledFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST, 360, 360)
+                else getFrameAtTime(atUs, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+                release(); bmp
+            }
+        } catch (e: Exception) { null } ?: return MediaStoreUtil.loadThumbnail(this, item.uri, true)
+        val small = if (b.width > 360 || b.height > 360) {
+            val s = 360f / maxOf(b.width, b.height)
+            android.graphics.Bitmap.createScaledBitmap(b, (b.width * s).toInt(), (b.height * s).toInt(), true)
+        } else b
+        try { f.outputStream().use { small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) } } catch (_: Exception) { }
+        return small
+    }
+
+    /** Auswahl zum Teilen (gemeinsam für Kacheln und Liste). */
+    private fun selectForShare(item: RecentItem, info: TextView, actions: View, actionRow: LinearLayout) {
+        shareUri = item.uri
+        shareIsVideo = item.isVideo
+        info.text = (if (item.isVideo) "Video" else "Foto") + " vom ${shortDate(item.date)} ausgewählt – wohin teilen?"
+        actionRow.removeAllViews()
+        listOf(
+            "🟢 WhatsApp Status" to listOf("com.whatsapp", "com.whatsapp.w4b"),
+            "📸 Instagram" to listOf("com.instagram.android"),
+            "💼 LinkedIn" to listOf("com.linkedin.android"),
+            "📌 Pinterest" to listOf("com.pinterest"),
+            "⋯ Mehr" to emptyList()
+        ).forEach { (label, pkgs) -> actionRow.addView(uiChip(label) { shareTo(pkgs) }, wrapLp()) }
+        actionRow.addView(uiChip("▶ Öffnen") {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(item.uri, if (item.isVideo) "video/*" else "image/*")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            } catch (e: ActivityNotFoundException) { toast("Keine App zum Öffnen gefunden") }
+        }, wrapLp())
+        actions.visibility = View.VISIBLE
+    }
+
+    /** Listenansicht: Vorschaubild, Datum, Dauer, Projekt, Markierung. */
+    private fun fillRecentList(list: LinearLayout, items: List<RecentItem>, info: TextView,
+                               actions: View, actionRow: LinearLayout) {
+        val rows = mutableListOf<View>()
+        items.forEach { item ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }
+            val thumbBox = android.widget.FrameLayout(this)
+            val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(Color.DKGRAY) }
+            thumbBox.addView(iv, android.widget.FrameLayout.LayoutParams(dp(96), dp(72)))
+            if (item.isVideo) thumbBox.addView(TextView(this).apply {
+                text = "▶"; textSize = 14f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+                setBackgroundResource(R.drawable.round_btn)
+                setOnClickListener { playVideo(item.uri, "Video vom ${shortDate(item.date)}") }
+            }, android.widget.FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER))
+            row.addView(thumbBox)
+            val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(6), 0) }
+            texts.addView(uiText(longDate(item.date), 13f, Color.WHITE, true))
+            texts.addView(uiText((if (item.isVideo) "🎥 Video" + (if (item.durationMs > 0) " · " + fmtDur(item.durationMs) else "")
+                else "📷 Foto") + " · 📁 " + item.folder.ifEmpty { "MoCam" }, 11f, Color.argb(190, 255, 255, 255)))
+            row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(markButton(item), LinearLayout.LayoutParams(dp(40), dp(40)))
+            row.setOnClickListener {
+                rows.forEach { it.setBackgroundColor(Color.TRANSPARENT) }
+                row.setBackgroundColor(Color.argb(90, 255, 214, 90))
+                selectForShare(item, info, actions, actionRow)
+            }
+            row.setOnLongClickListener { mediaOptions(item); true }
+            rows += row
+            list.addView(row)
+            list.addView(View(this).apply { setBackgroundColor(Color.argb(40, 255, 255, 255)) },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1))
+            bg.execute {
+                val t = startThumb(item)
+                runOnUiThread { if (t != null) iv.setImageBitmap(t) }
             }
         }
     }
@@ -3674,7 +3882,7 @@ class MainActivity : AppCompatActivity() {
                             gravity = Gravity.CENTER
                             setTextColor(Color.WHITE)
                             setBackgroundResource(R.drawable.round_btn)
-                            setOnClickListener { playVideo(item.uri, "Video abspielen") }
+                            setOnClickListener { playVideo(item.uri, "Video vom ${shortDate(item.date)}") }
                         }
                         frame.addView(play, android.widget.FrameLayout.LayoutParams(dp(40), dp(40)).apply {
                             leftMargin = dp(4); topMargin = dp(4)
@@ -3683,30 +3891,24 @@ class MainActivity : AppCompatActivity() {
                     frame.setOnClickListener {
                         frames.forEach { it.setBackgroundColor(Color.TRANSPARENT) }
                         frame.setBackgroundColor(getColor(R.color.accent))
-                        shareUri = item.uri
-                        shareIsVideo = item.isVideo
-                        info.text = (if (item.isVideo) "Video" else "Foto") + " ausgewählt – wohin teilen?"
-                        actionRow.removeAllViews()
-                        listOf(
-                            "🟢 WhatsApp Status" to listOf("com.whatsapp", "com.whatsapp.w4b"),
-                            "📸 Instagram" to listOf("com.instagram.android"),
-                            "💼 LinkedIn" to listOf("com.linkedin.android"),
-                            "📌 Pinterest" to listOf("com.pinterest"),
-                            "⋯ Mehr" to emptyList()
-                        ).forEach { (label, pkgs) -> actionRow.addView(uiChip(label) { shareTo(pkgs) }, wrapLp()) }
-                        actionRow.addView(uiChip("▶ Öffnen") {
-                            try {
-                                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(item.uri, if (item.isVideo) "video/*" else "image/*")
-                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                            } catch (e: ActivityNotFoundException) { toast("Keine App zum Öffnen gefunden") }
-                        }, wrapLp())
-                        actions.visibility = View.VISIBLE
+                        selectForShare(item, info, actions, actionRow)
                     }
+                    // Datum (+ Dauer) unten, Markierung oben rechts
+                    frame.addView(TextView(this).apply {
+                        text = shortDate(item.date) + if (item.isVideo && item.durationMs > 0) " · " + fmtDur(item.durationMs) else ""
+                        textSize = 10f
+                        setTextColor(Color.WHITE)
+                        setPadding(dp(4), dp(2), dp(4), dp(2))
+                        setBackgroundColor(Color.argb(140, 0, 0, 0))
+                    }, android.widget.FrameLayout.LayoutParams(cell, android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+                    frame.addView(markButton(item), android.widget.FrameLayout.LayoutParams(dp(36), dp(36), Gravity.TOP or Gravity.END).apply {
+                        rightMargin = dp(2); topMargin = dp(2)
+                    })
                     frame.setOnLongClickListener { mediaOptions(item); true }
                     frames += frame
                     row?.addView(frame)
                     bg.execute {
-                        val t = MediaStoreUtil.loadThumbnail(this, item.uri, item.isVideo)
+                        val t = startThumb(item)
                         runOnUiThread { if (t != null) iv.setImageBitmap(t) }
                     }
                 }
@@ -4220,13 +4422,13 @@ class MainActivity : AppCompatActivity() {
             settings.lowerRepeats else emptyList()
         val lookD = if (settings.lookEnabled) Looks.def(settings.lookId) else null
         val sfx = lookD?.let { Looks.SOUND_FILES.getOrNull(settings.lookSound(it.id, it.sound)) }
-        if (!subs && intro == null && outro == null && lowerPost.isEmpty() && sfx == null) return false
+        if (!subs && intro == null && outro == null && lowerPost.isEmpty() && sfx == null && settings.denoise == 0) return false
         post.enqueue(PostProcessor.Job(uri, recordingFolder, subs, intro, outro,
             settings.clipImageSec("intro"), settings.clipImageSec("outro"),
             settings.subtitleMode, settings.subtitleStyle, settings.subtitleLang,
             settings.subtitleEngine, settings.subtitleWords, settings.subtitleSkipPauses,
             lowerPost, settings.lowerName, settings.lowerTitle, settings.lowerStyle, settings.lowerSeconds,
-            sfx, Looks.VOLUMES.getOrElse(settings.lookVolume) { Looks.VOLUMES[1] }.second))
+            settings.denoise, sfx, Looks.VOLUMES.getOrElse(settings.lookVolume) { Looks.VOLUMES[1] }.second))
         toast("Video gespeichert – wird jetzt bearbeitet")
         return true
     }

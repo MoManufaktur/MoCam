@@ -121,6 +121,15 @@ class Settings(ctx: Context) {
         set(v) = p.edit().putInt("photoFormat", v).apply()
 
     /** Frontkamera gespiegelt (wie Spiegel) oder ungespiegelt aufnehmen/anzeigen. */
+    /** Rauschentfernung im Ton: 0 aus, 1 leicht, 2 mittel, 3 stark */
+    var denoise: Int
+        get() = int("denoise", 0)
+        set(v) = p.edit().putInt("denoise", v).apply()
+    /** Galerie als Liste statt Kacheln */
+    var galleryList: Boolean
+        get() = bool("galleryList", false)
+        set(v) = p.edit().putBoolean("galleryList", v).apply()
+
     /** Bildstabilisator beim Filmen (elektronisch/optisch, sofern die Kamera es unterstützt) */
     var stabilization: Boolean
         get() = bool("stabilization", true)
