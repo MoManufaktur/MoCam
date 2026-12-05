@@ -16,7 +16,7 @@
 <rect x="370.6" y="214.4" width="154.8" height="65.6" fill="#f5c033" opacity="0.7"><title>2026-12-03: +3</title></rect>
 <rect x="527.4" y="214.4" width="154.8" height="65.6" fill="#f5c033" opacity="0.7"><title>2026-12-04: +3</title></rect>
 <rect x="684.2" y="280.0" width="154.8" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-05: +0</title></rect>
-<polyline points="56.0,257.3 56.3,257.3 271.4,234.5 272.3,234.5 274.3,234.5 296.5,166.4 411.1,98.2 587.5,75.5 659.0,75.5 733.2,30.0 840.0,30.0" fill="none" stroke="#1c4a96" stroke-width="2.5"/>
+<polyline points="56.0,257.3 56.2,257.3 235.8,234.5 236.5,234.5 238.2,234.5 256.7,166.4 352.4,98.2 499.6,75.5 559.3,75.5 621.2,30.0 710.4,30.0 840.0,30.0" fill="none" stroke="#1c4a96" stroke-width="2.5"/>
 <text x="56" y="308" fill="#777">01.12.2026</text><text x="840" y="308" text-anchor="end" fill="#777">05.12.2026</text>
 <text x="840" y="18" text-anchor="end" fill="#1c4a96">— gesamt</text><text x="750" y="18" text-anchor="end" fill="#c9971c">▮ neu je Tag</text>
 </svg>
