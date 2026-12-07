@@ -74,6 +74,11 @@ class CameraOverlayView @JvmOverloads constructor(
     private val logoPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val lowerPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
+    /** Farbfilter auch auf Logo und Bauchbinde in der Vorschau (Option „mit einfärben“). */
+    fun setOverlayTint(f: android.graphics.ColorFilter?) {
+        logoPaint.colorFilter = f; lowerPaint.colorFilter = f; invalidate()
+    }
+
     /** Fingerrichtung beim Verschieben (0..7), siehe Grundeinstellungen. */
     var dragFix = 0
 

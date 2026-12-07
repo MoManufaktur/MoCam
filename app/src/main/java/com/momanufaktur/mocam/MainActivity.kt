@@ -459,7 +459,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun restoreSettings() {
         videoMode = settings.videoMode
-        processor.filter = Filters.ALL.getOrElse(settings.filterIndex) { Filters.ALL[0] }
+        applyFilterNow()
         processor.logoEnabled = settings.logoEnabled
         settings.logoContext = logoContextKey()
         loadLogoContextValues()
@@ -797,13 +797,20 @@ class MainActivity : AppCompatActivity() {
         filterBar.addView(View(this).apply { setBackgroundColor(Color.argb(90, 255, 255, 255)) },
             LinearLayout.LayoutParams(dp(1), dp(26)).apply { marginEnd = dp(10); marginStart = dp(4); gravity = Gravity.CENTER_VERTICAL })
         styleLookChip()
-        Filters.ALL.forEachIndexed { i, f ->
+        // „🎨 Eigener“ vorne, danach die festen Filter (Index Filters.ALL.size = eigener Filter)
+        val order = listOf(Filters.ALL.size) + Filters.ALL.indices
+        order.forEach { i ->
             val tv = TextView(this).apply {
-                text = f.name
+                text = if (i == Filters.ALL.size) "🎨 Eigener" else Filters.ALL[i].name
+                tag = i
                 textSize = 13f
                 setPadding(pad, dp(7), pad, dp(7))
                 gravity = Gravity.CENTER
-                setOnClickListener { selectFilter(i) }
+                setOnClickListener {
+                    selectFilter(i)
+                    if (i == Filters.ALL.size) openCustomFilterEditor()
+                }
+                if (i != Filters.ALL.size) setOnLongClickListener { openCustomFilterEditor(); true }
             }
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -996,9 +1003,56 @@ class MainActivity : AppCompatActivity() {
 
     private var lookCat = -1
 
+    private fun currentFilter(): Filter =
+        if (settings.filterIndex == Filters.ALL.size)
+            Filters.custom(settings.cfR, settings.cfG, settings.cfB, settings.cfContrast, settings.cfBw, settings.cfStrength)
+        else Filters.ALL.getOrElse(settings.filterIndex) { Filters.ALL[0] }
+
+    /** Filter an Verarbeitung + Vorschau-Ebene geben (inkl. „Logo/Bauchbinde mit einfärben“). */
+    private fun applyFilterNow() {
+        val f = currentFilter()
+        processor.filter = f
+        processor.tintOverlays = settings.filterTintOverlays
+        overlay.setOverlayTint(if (settings.filterTintOverlays && !f.isIdentity)
+            android.graphics.ColorMatrixColorFilter(f.toColorMatrix()) else null)
+    }
+
+    private fun openCustomFilterEditor() {
+        if (settings.filterIndex != Filters.ALL.size) selectFilter(Filters.ALL.size)
+        openEditor("🎨 Eigener Filter") {
+            fun upd() = applyFilterNow()
+            uiSection("Farbe")
+            uiSlider("🔴 Rot", 0f, 2f, settings.cfR) { settings.cfR = it; upd() }
+            uiSlider("🟢 Grün", 0f, 2f, settings.cfG) { settings.cfG = it; upd() }
+            uiSlider("🔵 Blau", 0f, 2f, settings.cfB) { settings.cfB = it; upd() }
+            uiSection("Schwarz-Weiß & Kontrast")
+            uiSlider("⚫ Schwarz-Weiß", 0f, 1f, settings.cfBw) { settings.cfBw = it; upd() }
+            uiSlider("◐ Kontrast", 0.5f, 2f, settings.cfContrast) { settings.cfContrast = it; upd() }
+            uiSection("Transparenz")
+            uiSlider("Filterstärke", 0f, 1f, settings.cfStrength) { settings.cfStrength = it; upd() }
+            editorContent.addView(uiText("100 % = voller Filter, 0 % = Originalbild. 100 % bei Rot/Grün/Blau und " +
+                "Kontrast = unverändert.", 11f, Color.argb(170, 255, 255, 255)))
+            editorContent.addView(uiChip("↺ Zurücksetzen") {
+                settings.cfR = 1f; settings.cfG = 1f; settings.cfB = 1f
+                settings.cfContrast = 1f; settings.cfBw = 0f; settings.cfStrength = 1f
+                upd(); editorReturn = null; openCustomFilterEditor()
+            }, wrapLp(0))
+            uiSection("Logo, Bauchbinde & Co.")
+            editorContent.addView(SwitchCompat(this).apply {
+                text = "Logo, Bauchbinde und Gesichts-Objekte mit einfärben"
+                setTextColor(Color.WHITE)
+                isChecked = settings.filterTintOverlays
+                setOnCheckedChangeListener { _, c -> settings.filterTintOverlays = c; upd() }
+            })
+            editorContent.addView(uiText("Aus = nur die Aufnahme wird eingefärbt, Logo und Bauchbinde bleiben in Originalfarben. " +
+                "Gilt für alle Farbfilter (Foto und Video). Untertitel, Intro/Outro bleiben immer unverändert.",
+                11f, Color.argb(170, 255, 255, 255)))
+        }
+    }
+
     private fun selectFilter(i: Int) {
         settings.filterIndex = i
-        processor.filter = Filters.ALL[i]
+        applyFilterNow()
         highlightFilter()
         if (!effectActive && i != 0) {
             toast("Live-Vorschau in diesem Modus ohne Filter – wird beim Speichern angewendet.")
@@ -1007,7 +1061,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun highlightFilter() {
         val sel = settings.filterIndex
-        filterViews.forEachIndexed { i, tv ->
+        filterViews.forEach { tv ->
+            val i = tv.tag as Int
             tv.setBackgroundResource(if (i == sel) R.drawable.chip_bg_selected else R.drawable.chip_bg)
             tv.setTextColor(if (i == sel) Color.BLACK else Color.WHITE)
         }
@@ -2710,6 +2765,7 @@ class MainActivity : AppCompatActivity() {
         val lowerBmp = if (settings.lowerEnabled) LowerThird.render(settings.lowerName, settings.lowerTitle, lowerSt) else null
         val faceFx = settings.faceEnabled && Faces.modelReady(this) && (Faces.items.isNotEmpty() || Faces.bubble.on)
         val lookP = currentLookParams()
+        val tintAll = settings.filterTintOverlays && !filter.isIdentity
         val needsProcessing = !filter.isIdentity || logo != null || mirror || photoFix != 0 || bgMode > 0 || lowerBmp != null || faceFx || lookP != null
         val meta = ImageCapture.Metadata().apply { isReversedHorizontal = false }
 
@@ -2743,11 +2799,17 @@ class MainActivity : AppCompatActivity() {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                     bg.execute {
                         val uri = try {
-                            MediaStoreUtil.processAndSavePhoto(this@MainActivity, tmp, filter, logo, cx, cy, w, a, mirror, photoFix,
-                                post = if (bgMode > 0 || faceFx || lookP != null) { b ->
+                            MediaStoreUtil.processAndSavePhoto(this@MainActivity, tmp, if (tintAll) Filters.ALL[0] else filter,
+                                logo, cx, cy, w, a, mirror, photoFix,
+                                post = if (bgMode > 0 || faceFx || lookP != null || tintAll) { b ->
                                     var x = b
                                     if (bgMode > 0) x = Background.replaceInPhoto(this@MainActivity, x, bgMode, bgBlur)
                                     if (faceFx) x = Faces.applyToPhoto(x)
+                                    if (tintAll) {
+                                        val y = MediaStoreUtil.applyFilter(x, filter)
+                                        if (y !== x) x.recycle()
+                                        x = y
+                                    }
                                     if (lookP != null) {
                                         val mask = if (lookP.needsMask) Background.personMask(x) else null
                                         val y = PhotoLook.apply(x, lookP, mask)
@@ -2756,7 +2818,7 @@ class MainActivity : AppCompatActivity() {
                                     }
                                     x
                                 } else null,
-                                lower = lowerBmp, lowerStyle = lowerSt)
+                                lower = lowerBmp, lowerStyle = lowerSt, overlayFilter = if (tintAll) filter else null)
                         } catch (t: Throwable) {
                             Log.e(TAG, "Fotoverarbeitung", t)
                             null

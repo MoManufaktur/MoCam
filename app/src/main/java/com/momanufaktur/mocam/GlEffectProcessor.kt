@@ -38,6 +38,8 @@ import kotlin.math.abs
 /** Einstellungen, die Vorschau- und Video-Prozessor gemeinsam lesen. */
 class FxState {
     @Volatile var filter: Filter = Filters.ALL[0]
+    /** Filter auch auf Logo, Bauchbinde und Gesichts-Objekte anwenden. */
+    @Volatile var tintOverlays = false
     @Volatile var logoEnabled = false
     @Volatile var logoCx = 0.82f
     @Volatile var logoCy = 0.08f
@@ -138,6 +140,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
 
     // ---- Zustand: gemeinsam für Vorschau- und Video-Prozessor (FxState) ----
     var filter: Filter get() = state.filter; set(v) { state.filter = v }
+    var tintOverlays: Boolean get() = state.tintOverlays; set(v) { state.tintOverlays = v }
     var logoEnabled: Boolean get() = state.logoEnabled; set(v) { state.logoEnabled = v }
     var logoCx: Float get() = state.logoCx; set(v) { state.logoCx = v }
     var logoCy: Float get() = state.logoCy; set(v) { state.logoCy = v }
@@ -220,6 +223,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
     private var uCam = 0
     private var uColor = 0
     private var uOff = 0
+    private var uTintAll = 0
     private var uLogo = 0
     private var uHasLogo = 0
     private var uRot = 0
@@ -728,7 +732,8 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         val time = (android.os.SystemClock.uptimeMillis() % 1_000_000L) / 1000f
         val maskOn = p.needsMask && localMaskGen >= 0 && state.mask != null
         lookProg.draw(sceneTex, p, a, n00, size, time, mirrored != state.bubbleFlipFix, maskTex, maskOn, ma, m00)
-        lookProg.drawOverlay(logoTex, ovShow, ovRect, ovAlpha, ovFix, lowerTex, ovLa, ovLowerRect)
+        lookProg.drawOverlay(logoTex, ovShow, ovRect, ovAlpha, ovFix, lowerTex, ovLa, ovLowerRect,
+            if (state.tintOverlays && !filter.isIdentity) filter else null)
     }
 
     private fun draw(holder: Input, out: SurfaceOutput, overlays: Boolean = true) {
@@ -804,6 +809,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         f.columnMajor(colorCm)
         GLES20.glUniformMatrix3fv(uColor, 1, false, colorCm, 0)
         GLES20.glUniform3f(uOff, f.off[0], f.off[1], f.off[2])
+        GLES20.glUniform1f(uTintAll, if (state.tintOverlays && !f.isIdentity) 1f else 0f)
 
         val rot = ((rotationDegrees % 360) + 360) % 360
         GLES20.glUniform1f(uRot, rot.toFloat())
@@ -946,6 +952,7 @@ class GlEffectProcessor(private val state: FxState, private val burnLogo: Boolea
         uCam = GLES20.glGetUniformLocation(program, "uCam")
         uColor = GLES20.glGetUniformLocation(program, "uColor")
         uOff = GLES20.glGetUniformLocation(program, "uOff")
+        uTintAll = GLES20.glGetUniformLocation(program, "uTintAll")
         uLogo = GLES20.glGetUniformLocation(program, "uLogo")
         uHasLogo = GLES20.glGetUniformLocation(program, "uHasLogo")
         uRot = GLES20.glGetUniformLocation(program, "uRot")
@@ -1149,6 +1156,7 @@ uniform sampler2D uLogo;
 uniform mat4 uTex;
 uniform mat3 uColor;
 uniform vec3 uOff;
+uniform float uTintAll;
 uniform float uHasLogo;
 uniform float uRot;
 uniform vec4 uRect;
@@ -1227,7 +1235,7 @@ void main() {
     vec2 tc = (uTex * vec4(sCam, 0.0, 1.0)).xy;
 
     vec3 c = texture2D(uCam, tc).rgb;
-    c = clamp(uColor * c + uOff, 0.0, 1.0);
+    if (uTintAll < 0.5) c = clamp(uColor * c + uOff, 0.0, 1.0);
     // Hintergrund ersetzen: Personen-Maske (aufrechtes Bild) -> Kamera vorn, Ersatz dahinter
     if (uBgMode > 0.5) {
         float m = texture2D(uMask, dih(toUpright(sCam), uMaskFix)).r;
@@ -1240,7 +1248,8 @@ void main() {
                 vec2 o = vec2(cos(an), sin(an)) * uTexel * uBlurR;
                 acc += texture2D(uCam, tc + o).rgb + texture2D(uCam, tc + o * 0.5).rgb;
             }
-            bg = clamp(uColor * (acc / 24.0) + uOff, 0.0, 1.0);
+            bg = acc / 24.0;
+            if (uTintAll < 0.5) bg = clamp(uColor * bg + uOff, 0.0, 1.0);
         } else {
             vec2 bu = (d - 0.5) * uBgScale + 0.5;
             if (uBgMode < 2.5) bg = texture2D(uBgImg, bu).rgb;
@@ -1293,6 +1302,8 @@ void main() {
             c = c * (1.0 - b.a * uLowerAlpha) + b.rgb * uLowerAlpha;
         }
     }
+    // Option „alles einfärben“: Filter erst am Ende – trifft dann auch Logo, Bauchbinde, Gesichts-Objekte
+    if (uTintAll > 0.5) c = clamp(uColor * c + uOff, 0.0, 1.0);
     gl_FragColor = vec4(c, 1.0);
 }
 """

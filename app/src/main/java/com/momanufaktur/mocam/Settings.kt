@@ -122,6 +122,16 @@ class Settings(ctx: Context) {
 
     /** Frontkamera gespiegelt (wie Spiegel) oder ungespiegelt aufnehmen/anzeigen. */
     /** Rauschentfernung im Ton: 0 aus, 1 leicht, 2 mittel, 3 stark */
+    // Eigener Farbfilter (Schieberegler)
+    var cfR: Float get() = p.getFloat("cfR", 1f); set(v) = p.edit().putFloat("cfR", v).apply()
+    var cfG: Float get() = p.getFloat("cfG", 1f); set(v) = p.edit().putFloat("cfG", v).apply()
+    var cfB: Float get() = p.getFloat("cfB", 1f); set(v) = p.edit().putFloat("cfB", v).apply()
+    var cfContrast: Float get() = p.getFloat("cfContrast", 1f); set(v) = p.edit().putFloat("cfContrast", v).apply()
+    var cfBw: Float get() = p.getFloat("cfBw", 0f); set(v) = p.edit().putFloat("cfBw", v).apply()
+    var cfStrength: Float get() = p.getFloat("cfStrength", 1f); set(v) = p.edit().putFloat("cfStrength", v).apply()
+    /** Farbfilter auch auf Logo, Bauchbinde und Gesichts-Objekte anwenden. */
+    var filterTintOverlays: Boolean get() = bool("filterTintOverlays", false); set(v) = p.edit().putBoolean("filterTintOverlays", v).apply()
+
     var denoise: Int
         get() = int("denoise", 0)
         set(v) = p.edit().putInt("denoise", v).apply()

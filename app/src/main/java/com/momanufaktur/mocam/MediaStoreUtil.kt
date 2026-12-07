@@ -69,7 +69,9 @@ object MediaStoreUtil {
         post: ((Bitmap) -> Bitmap)? = null,
         /** Bauchbinde statisch ins Foto (Fotomodus) */
         lower: Bitmap? = null,
-        lowerStyle: LowerThirdStyle? = null
+        lowerStyle: LowerThirdStyle? = null,
+        /** Filter auch auf Logo und Bauchbinde anwenden */
+        overlayFilter: Filter? = null
     ): Uri? {
         val decoded = BitmapFactory.decodeFile(src.path) ?: return null
 
@@ -114,6 +116,7 @@ object MediaStoreUtil {
             val top = cy * out.height - lh / 2f
             val lp = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
             lp.alpha = (alpha * 255).toInt().coerceIn(0, 255)
+            if (overlayFilter != null) lp.colorFilter = ColorMatrixColorFilter(overlayFilter.toColorMatrix())
             canvas.drawBitmap(logo, null, RectF(left, top, left + lw, top + lh), lp)
         }
 
@@ -123,7 +126,9 @@ object MediaStoreUtil {
             val left = lowerStyle.x * out.width
             val bottom = lowerStyle.y * out.height
             canvas.drawBitmap(lower, null, RectF(left, bottom - bh, left + bw, bottom),
-                Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+                Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG).apply {
+                    if (overlayFilter != null) colorFilter = ColorMatrixColorFilter(overlayFilter.toColorMatrix())
+                })
         }
 
         val uri = saveJpeg(ctx, out, fileName("MoCam"))
@@ -208,5 +213,13 @@ object MediaStoreUtil {
         }
     } catch (e: Exception) {
         null
+    }
+
+    /** Farbfilter auf ein fertiges Bild anwenden (neues Bitmap). */
+    fun applyFilter(src: Bitmap, f: Filter): Bitmap {
+        if (f.isIdentity) return src
+        val out = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+        Canvas(out).drawBitmap(src, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(f.toColorMatrix()) })
+        return out
     }
 }

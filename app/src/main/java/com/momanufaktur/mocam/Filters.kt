@@ -99,4 +99,18 @@ object Filters {
             ), floatArrayOf(1f, 1f, 1f)
         )
     )
+
+    /**
+     * Eigener Filter aus Schiebereglern: Rot/Grün/Blau-Anteil (0–2), Kontrast (0,5–2),
+     * Schwarz-Weiß (0 = Farbe, 1 = ganz S/W) und Stärke (0 = aus, 1 = voll; „Transparenz“).
+     */
+    fun custom(r: Float, g: Float, b: Float, contrast: Float, bw: Float, strength: Float): Filter {
+        val sat = saturation(1f - bw.coerceIn(0f, 1f))
+        val k = contrast
+        val gain = floatArrayOf(r, g, b)
+        val m = FloatArray(9) { gain[it / 3] * k * sat[it] }
+        val off = FloatArray(3) { gain[it] * (1f - k) * 0.5f }
+        val t = strength.coerceIn(0f, 1f)
+        return Filter("Eigener", mix(Filter.IDENTITY, m, t), FloatArray(3) { off[it] * t })
+    }
 }

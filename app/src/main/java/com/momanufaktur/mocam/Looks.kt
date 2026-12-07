@@ -31,7 +31,8 @@ enum class LookPart(val idx: Int, val label: String) {
     GLOW(20, "Leuchten"), GRADIENT(21, "Sonnenuntergang"), RAIN(22, "Code-Regen"), CEL(23, "Flächige Farben"),
     SPRITES(24, "Schwebende Motive"), CONFETTI(25, "Konfetti"), FIREWORK(26, "Feuerwerk"), BOKEH(27, "Lichter"),
     FOG(28, "Nebel"), STREAMERS(29, "Luftschlangen"), GREETING(30, "Grußtext"), DECOR(31, "Deko am Rand"),
-    SNOW(32, "Schneefall")
+    SNOW(32, "Schneefall"),
+    WIND(33, "Windböen"), LEAVES(34, "Blätter im Wind"), CAUSTIC(35, "Lichtspiel"), RIPPLE(36, "Wellen"), BUBBLES(37, "Luftperlen"), FLOW(38, "Strömung")
 }
 
 /**
@@ -64,8 +65,8 @@ data class LookDef(
 object Looks {
     val CATS = listOf("🎞 Kino", "📼 Retro", "🍂 Jahreszeiten", "🌆 Stil", "🎉 Feiertage")
     /** 0 = aus, 1 = Projektor, 2 = Bandrauschen */
-    val SOUNDS = listOf("🔇 Aus", "🎞 Projektor", "📼 Bandrauschen")
-    val SOUND_FILES = listOf(null, "projector.wav", "tape.wav")
+    val SOUNDS = listOf("🔇 Aus", "🎞 Projektor", "📼 Bandrauschen", "🌬 Wind", "💧 Wasser")
+    val SOUND_FILES = listOf(null, "projector.wav", "tape.wav", "wind.wav", "water.wav")
     val VOLUMES = listOf("Leise" to 0.35f, "Mittel" to 0.7f, "Laut" to 1.1f)
 
     private val P = LookPart.values()
@@ -102,7 +103,14 @@ object Looks {
                 LookTune(4, "Farbintensität", 0.5f, "blass", "knallig"),
                 LookTune(5, "Farbstufen", 0.5f, "wenige (plakativ)", "viele (weich)"),
                 LookTune(6, "Helligkeit", 0.5f, "dunkler", "heller")
-            ))
+            )),
+        LookDef(32, "Wind", 3, listOf(LookPart.WIND, LookPart.LEAVES, LookPart.BEHIND), s(LookPart.WIND, LookPart.LEAVES), 3, 0.7f,
+            holiday = Holiday(floatArrayOf(0.97f, 1.02f, 1.06f), floatArrayOf(0.01f, 0.02f, 0.03f), 1.1f, 1.08f, 0.2f,
+                greeting = "", font = "lobster", textColor = 0, strokeColor = 0)),
+        LookDef(33, "Fließender Bach", 3, listOf(LookPart.FLOW, LookPart.CAUSTIC, LookPart.RIPPLE, LookPart.BUBBLES, LookPart.RAYS, LookPart.BEHIND),
+            s(LookPart.FLOW, LookPart.CAUSTIC, LookPart.RIPPLE), 4, 0.7f,
+            holiday = Holiday(floatArrayOf(0.9f, 1.02f, 1.1f), floatArrayOf(0.0f, 0.03f, 0.06f), 1.1f, 1.02f, 0.25f,
+                greeting = "", font = "lobster", textColor = 0, strokeColor = 0))
     )
 
 
@@ -353,7 +361,7 @@ uniform float uLook;
 uniform float uStr;
 uniform float uTextFlip;
 uniform float uStampAsp;
-uniform float uF[33];
+uniform float uF[39];
 uniform float uP[8];
 uniform sampler2D uHoli;
 uniform sampler2D uDeco;
@@ -378,7 +386,113 @@ vec3 sat(vec3 c, float s) { return mix(vec3(lum(c)), c, s); }
 vec3 con(vec3 c, float k) { return (c - 0.5) * k + 0.5; }
 bool inside(vec2 p) { return p.x >= 0.0 && p.x <= 1.0 && p.y >= 0.0 && p.y <= 1.0; }
 
-vec4 sprite(float idx, vec2 lp) { return texture2D(uAtlas, vec2((idx + clamp(lp.x, 0.01, 0.99)) / 4.0, clamp(lp.y, 0.01, 0.99))); }
+vec4 sprite(float idx, vec2 lp) { return texture2D(uAtlas, vec2((idx + clamp(lp.x, 0.01, 0.99)) / 8.0, clamp(lp.y, 0.01, 0.99))); }
+
+// ---- Wind: bewegte Windlinien (links → rechts) ----
+float windStreaks(vec2 t, float asp, float time) {
+    float acc = 0.0;
+    for (int k = 0; k < 7; k++) {
+        float fk = float(k);
+        float y0 = 0.08 + 0.84 * h1f(fk * 3.7 + 1.0) + 0.04 * sin(time * 0.5 + fk);
+        float y = y0 + 0.035 * sin(t.x * asp * 5.0 + time * 1.3 + fk * 2.1) + 0.012 * sin(t.x * asp * 13.0 - time * 2.0 + fk);
+        float spd = 0.35 + 0.35 * h1f(fk * 5.1);
+        float seg = fract(t.x * 0.9 - time * spd + h1f(fk * 9.3));
+        float along = smoothstep(0.0, 0.08, seg) * smoothstep(0.38, 0.12, seg);
+        float w = 0.002 + 0.0035 * along;
+        float d = abs(t.y - y);
+        acc += (smoothstep(w, 0.0, d) * 0.85 + smoothstep(w * 6.0, 0.0, d) * 0.22) * along;
+    }
+    return acc;
+}
+
+// ---- Wind: wirbelnde Blätter ----
+vec4 windLeaves(vec2 t, float asp, float time) {
+    vec4 acc = vec4(0.0);
+    for (int L = 0; L < 2; L++) {
+        float fl = float(L);
+        float cells = 3.5 + fl * 2.5;
+        vec2 p = vec2(t.x * asp, t.y) * cells;
+        p.x -= time * cells * (0.42 + fl * 0.25);
+        p.y += sin(time * 1.7 + fl * 2.0 + p.x * 0.7) * 0.35;
+        vec2 cell = floor(p); vec2 f = fract(p);
+        float r = h1(cell + fl * 13.0);
+        if (r < 0.22) {
+            vec2 d = f - vec2(0.5, 0.3 + 0.4 * h1(cell + 2.0));
+            float ang = time * (2.0 + 3.0 * h1(cell + 5.0)) + r * 6.28;
+            float cs = cos(ang); float sn = sin(ang);
+            vec2 rd = vec2(cs * d.x - sn * d.y, sn * d.x * 0.6 + cs * d.y);
+            vec2 lp = rd / (0.3 + 0.12 * h1(cell + 8.0)) + 0.5;
+            if (inside(lp)) {
+                float idx = 4.0;
+                if (h1(cell + 6.6) > 0.7) idx = 1.0;
+                vec4 sp = sprite(idx, lp);
+                acc.rgb = acc.rgb * (1.0 - sp.a) + sp.rgb; acc.a = acc.a + sp.a * (1.0 - acc.a);
+            }
+        }
+    }
+    return acc;
+}
+
+// ---- Wasser: Lichtspiel wie auf dem Grund eines Bachs (bewegte Zellränder) ----
+float caustic(vec2 p, float time) {
+    vec2 i = floor(p); vec2 f = fract(p);
+    float d1 = 8.0; float d2 = 8.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec2 g = vec2(float(x), float(y));
+            vec2 o = vec2(h1(i + g), h1(i + g + 17.3));
+            o = 0.5 + 0.45 * sin(time * 0.9 + 6.2831 * o);
+            float d = length(g + o - f);
+            if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) { d2 = d; }
+        }
+    }
+    return exp(-(d2 - d1) * 9.0);
+}
+
+// ---- Bach: Glitzer-Strömung, fließt von links nach rechts ----
+float flowGlints(vec2 t, float asp, float time) {
+    float acc = 0.0;
+    for (int L = 0; L < 3; L++) {
+        float fl = float(L);
+        vec2 p = vec2(t.x * asp * (2.5 + fl * 1.2), t.y * (14.0 + fl * 7.0));
+        p.y += 0.3 * sin(p.x * 1.3 + time * 1.4 + fl);
+        p.x -= time * (1.1 + fl * 0.45);
+        vec2 cell = floor(p); vec2 f = fract(p);
+        float r = h1(cell + fl * 11.0);
+        if (r < 0.16) {
+            float len = 0.15 + 0.25 * h1(cell + 4.0);
+            float cx = 0.2 + 0.5 * h1(cell + 9.0);
+            float ax = smoothstep(cx - len * 0.5, cx, f.x) * smoothstep(cx + len * 0.5, cx, f.x);
+            float ay = smoothstep(0.09, 0.0, abs(f.y - 0.5 - 0.06 * sin(f.x * 6.0)));
+            float tw = 0.5 + 0.5 * sin(time * 5.0 + r * 60.0);
+            acc += ax * ay * tw * tw * (0.6 - fl * 0.15);
+        }
+    }
+    return acc;
+}
+
+// ---- Wasser: aufsteigende Luftperlen ----
+vec4 bubbles(vec2 t, float asp, float time) {
+    vec4 acc = vec4(0.0);
+    for (int L = 0; L < 3; L++) {
+        float fl = float(L);
+        float cells = 5.0 + fl * 4.0;
+        vec2 p = vec2(t.x * asp, t.y) * cells;
+        p.y += time * cells * (0.06 + fl * 0.03);
+        p.x += sin(time * 2.0 + p.y * 1.3 + fl) * 0.12;
+        vec2 cell = floor(p); vec2 f = fract(p);
+        float r = h1(cell + fl * 7.7);
+        if (r < 0.28) {
+            float rad = 0.12 + 0.16 * h1(cell + 3.3);
+            float d = length(f - vec2(0.5, 0.5));
+            float rim = smoothstep(rad, rad * 0.82, d) - smoothstep(rad * 0.82, rad * 0.55, d) * 0.75;
+            float hl = smoothstep(rad * 0.3, 0.0, length(f - vec2(0.5 - rad * 0.35, 0.5 - rad * 0.35)));
+            float a = clamp(rim * 0.55 + hl * 0.8 + smoothstep(rad, 0.0, d) * 0.08, 0.0, 1.0);
+            acc.rgb = acc.rgb * (1.0 - a) + vec3(0.85, 0.97, 1.0) * a; acc.a = acc.a + a * (1.0 - acc.a);
+        }
+    }
+    return acc;
+}
 
 // Partikel (Raster-Zellen, 3 Ebenen): 11 Blüten, 12 Lichtpunkte, 13 Blätter, 14 Schnee. Ergebnis vormultipliziert.
 vec4 particles(vec2 t, float asp, float time, float kind) {
@@ -543,6 +657,8 @@ void main() {
     // ---- Geometrie (Wackeln, Wölbung, Rahmen, Pixel, Störungen) ----
     if (uF[3] > 0.5) st += vec2(sin(time * 11.0) * 0.0012 + (h1f(fr) - 0.5) * 0.0016,
                                 cos(time * 7.0) * 0.0016 + (h1f(fr + 3.0) - 0.5) * 0.0022) * s;
+    if (uF[36] > 0.5) st += vec2(0.6 * sin(t.x * 22.0 - time * 3.6 + sin(t.y * 9.0)),
+                                 sin(t.x * 17.0 - time * 3.0 + t.y * 11.0) + 0.5 * sin(t.x * 41.0 - time * 5.2)) * 0.0013 * s;
     float outside = 0.0;
     if (uF[11] > 0.5) {
         vec2 q = st - 0.5;
@@ -802,6 +918,22 @@ void main() {
         vec4 sn = particles(t, asp, time, 14.0);
         c = c * (1.0 - sn.a * behindVis) + sn.rgb * behindVis;
     }
+    if (uF[35] > 0.5) {
+        vec2 cp = vec2(t.x * asp * 2.6 - time * 0.45, t.y * 5.5);
+        float ca = caustic(cp, time) * 0.65 + caustic(cp * 1.6 + vec2(3.1 - time * 0.3, 1.7), time * 1.3) * 0.35;
+        ca = ca * ca;
+        c += vec3(0.75, 0.95, 1.0) * ca * 0.26 * s * (0.6 + 0.4 * t.y);
+    }
+    if (uF[33] > 0.5) c = mix(c, vec3(1.0), clamp(windStreaks(t, asp, time) * (0.45 + 0.4 * s), 0.0, 0.9) * behindVis);
+    if (uF[34] > 0.5) {
+        vec4 lv = windLeaves(t, asp, time);
+        c = c * (1.0 - lv.a * behindVis) + lv.rgb * behindVis;
+    }
+    if (uF[38] > 0.5) c = mix(c, vec3(0.9, 0.98, 1.0), clamp(flowGlints(t, asp, time) * (0.5 + 0.5 * s), 0.0, 0.7) * behindVis);
+    if (uF[37] > 0.5) {
+        vec4 bb = bubbles(t, asp, time);
+        c = c * (1.0 - bb.a * behindVis) + bb.rgb * behindVis;
+    }
     if (uF[24] > 0.5) {
         vec4 sp = sprites(t, asp, time);
         c = c * (1.0 - sp.a * behindVis) + sp.rgb * behindVis;
@@ -861,6 +993,9 @@ uniform float uFix;
 uniform sampler2D uLower;
 uniform vec4 uLowerRect;
 uniform float uLowerAlpha;
+uniform float uTint;
+uniform mat3 uColor;
+uniform vec3 uOff;
 vec2 dih(vec2 a, float k) {
     if (k > 3.5) a.x = 1.0 - a.x;
     float r = mod(k, 4.0);
@@ -883,6 +1018,7 @@ void main() {
             o = o * (1.0 - b.a) + b;
         }
     }
+    if (uTint > 0.5 && o.a > 0.0) o.rgb = clamp(uColor * o.rgb + uOff * o.a, 0.0, o.a);
     gl_FragColor = o;
 }
 """
@@ -934,7 +1070,7 @@ void main() {
         /** Feinregler-Werte uP[0..7] */
         val tune: FloatArray = FloatArray(8) { 0.5f }
     ) {
-        val flags = FloatArray(33).also { a ->
+        val flags = FloatArray(39).also { a ->
             parts.forEach { if (it.idx < a.size) a[it.idx] = 1f }
             // uF[30] = Deko-Bild aktiv (Grußtext und/oder Deko)
             a[31] = 0f
@@ -942,7 +1078,7 @@ void main() {
         }
         val holiday: Holiday? get() = def(look)?.holiday
         val needsMask get() = LookPart.BEHIND in parts && listOf(LookPart.PARTICLES, LookPart.RAIN, LookPart.SPRITES,
-            LookPart.CONFETTI, LookPart.FIREWORK, LookPart.SNOW).any { it in parts }
+            LookPart.CONFETTI, LookPart.FIREWORK, LookPart.SNOW, LookPart.WIND, LookPart.LEAVES, LookPart.BUBBLES, LookPart.FLOW).any { it in parts }
     }
 }
 
@@ -1075,7 +1211,7 @@ class LookProgram {
 
     /** Logo/Bauchbinde nach dem Look (vormultipliziert überblenden). */
     fun drawOverlay(logoTex: Int, hasLogo: Boolean, rect: FloatArray, alpha: Float, fix: Int,
-                    lowerTex: Int, lowerAlpha: Float, lowerRect: FloatArray) {
+                    lowerTex: Int, lowerAlpha: Float, lowerRect: FloatArray, tint: Filter? = null) {
         if (overlay == 0 || (!hasLogo && lowerAlpha <= 0f)) return
         GLES20.glUseProgram(overlay)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -1091,6 +1227,12 @@ class LookProgram {
         GLES20.glUniform1f(ou("uFix"), fix.toFloat())
         GLES20.glUniform1f(ou("uLowerAlpha"), lowerAlpha)
         GLES20.glUniform4f(ou("uLowerRect"), lowerRect[0], lowerRect[1], lowerRect[2], lowerRect[3])
+        GLES20.glUniform1f(ou("uTint"), if (tint != null) 1f else 0f)
+        if (tint != null) {
+            val cm = FloatArray(9); tint.columnMajor(cm)
+            GLES20.glUniformMatrix3fv(ou("uColor"), 1, false, cm, 0)
+            GLES20.glUniform3f(ou("uOff"), tint.off[0], tint.off[1], tint.off[2])
+        }
         quad(overlay)
         GLES20.glDisable(GLES20.GL_BLEND)
     }

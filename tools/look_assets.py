@@ -9,9 +9,9 @@ noto = sys.argv[1] if len(sys.argv) > 1 else '/tmp/noto'
 os.makedirs(os.path.join(ROOT, 'looks'), exist_ok=True)
 os.makedirs(os.path.join(ROOT, 'sfx'), exist_ok=True)
 
-# Atlas 4 × 128 px: 0 Ahornblatt, 1 Herbstblatt, 2 Kirschblüte, 3 Blütenblatt (gezeichnet)
+# Atlas 8 × 128 px: 0 Ahornblatt, 1 Herbstblatt, 2 Kirschblüte, 3 Blütenblatt (gezeichnet), 4 Blatt im Wind, 5 Luftblase
 S = 128
-atlas = Image.new('RGBA', (S * 4, S), (0, 0, 0, 0))
+atlas = Image.new('RGBA', (S * 8, S), (0, 0, 0, 0))
 for i, c in enumerate(['1f341', '1f342', '1f338']):
     im = Image.open(f'{noto}/3D/png/512/emoji_u{c}.png').convert('RGBA').resize((S - 8, S - 8), Image.LANCZOS)
     atlas.alpha_composite(im, (i * S + 4, 4))
@@ -22,6 +22,9 @@ d.ellipse((S * 1.5, S * 0.9, S * 2.4, S * 2.6), fill=(255, 214, 228, 255))
 d.polygon([(S * 2, S * 0.3), (S * 1.75, S * 0.7), (S * 2.25, S * 0.7)], fill=(0, 0, 0, 0))
 petal = petal.filter(ImageFilter.GaussianBlur(3)).resize((S, S), Image.LANCZOS)
 atlas.alpha_composite(petal, (3 * S, 0))
+for i, c in [(4, '1f343'), (5, '1fae7')]:
+    im = Image.open(f'{noto}/3D/png/512/emoji_u{c}.png').convert('RGBA').resize((S - 8, S - 8), Image.LANCZOS)
+    atlas.alpha_composite(im, (i * S + 4, 4))
 atlas.save(os.path.join(ROOT, 'looks', 'particles.png'), optimize=True)
 
 SR = 48000
