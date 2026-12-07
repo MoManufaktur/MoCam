@@ -859,10 +859,24 @@ class MainActivity : AppCompatActivity() {
         return Looks.Params(d.id, settings.lookStrength(d.id, d.strength), lookParts(d), tune)
     }
 
+    /** Spiegelreflex-Look: (25 fps, Nachschärfen aus) – wirkt auf die Kamera-Einstellung der Videoaufnahme. */
+    private fun dslrCamOptions(): Pair<Boolean, Boolean> {
+        val p = fxState.look
+        if (p == null || p.look != 34) return false to false
+        return (LookPart.FPS25 in p.parts) to (LookPart.SOFT in p.parts)
+    }
+
+    private var dslrCamKey = false to false
+
     private fun applyLook() {
         val p = currentLookParams()
         fxState.look = p
         fxState.maskNeeded = p?.needsMask == true
+        val ck = dslrCamOptions()
+        if (ck != dslrCamKey) {
+            dslrCamKey = ck
+            if (videoMode && recording == null && cameraProvider != null) bindCamera()
+        }
         Looks.refreshStamp()
         applyDeco()
         styleLookChip()
@@ -1182,7 +1196,12 @@ class MainActivity : AppCompatActivity() {
                 if (settings.bitrateMbps > 0) rb.setTargetVideoEncodingBitRate(settings.bitrateMbps * 1_000_000)
                 val vb = VideoCapture.Builder(rb.build())
                 // #9 Bildrate
-                if (withFps && settings.fps > 0) vb.setTargetFrameRate(android.util.Range(settings.fps, settings.fps))
+                // Spiegelreflex-Look: 25 Bilder/s (Kino) und weniger kamerainternes Nachschärfen
+                val (dslrFps, dslrSoft) = dslrCamOptions()
+                val fpsWant = if (dslrFps) 25 else settings.fps
+                if (withFps && fpsWant > 0) vb.setTargetFrameRate(android.util.Range(fpsWant, fpsWant))
+                if (dslrSoft) androidx.camera.camera2.interop.Camera2Interop.Extender(vb).setCaptureRequestOption(
+                    android.hardware.camera2.CaptureRequest.EDGE_MODE, android.hardware.camera2.CameraMetadata.EDGE_MODE_OFF)
                 if (useStab) {
                     if (eisOk) vb.setVideoStabilizationEnabled(true)
                     if (oisOk) androidx.camera.camera2.interop.Camera2Interop.Extender(vb).setCaptureRequestOption(

@@ -32,7 +32,9 @@ enum class LookPart(val idx: Int, val label: String) {
     SPRITES(24, "Schwebende Motive"), CONFETTI(25, "Konfetti"), FIREWORK(26, "Feuerwerk"), BOKEH(27, "Lichter"),
     FOG(28, "Nebel"), STREAMERS(29, "Luftschlangen"), GREETING(30, "Grußtext"), DECOR(31, "Deko am Rand"),
     SNOW(32, "Schneefall"),
-    WIND(33, "Windböen"), LEAVES(34, "Blätter im Wind"), CAUSTIC(35, "Lichtspiel"), RIPPLE(36, "Wellen"), BUBBLES(37, "Luftperlen"), FLOW(38, "Strömung")
+    WIND(33, "Windböen"), LEAVES(34, "Blätter im Wind"), CAUSTIC(35, "Lichtspiel"), RIPPLE(36, "Wellen"), BUBBLES(37, "Luftperlen"), FLOW(38, "Strömung"),
+    DOF(39, "Hintergrund-Unschärfe"), HILITES(40, "Bokeh-Lichter"), FILMCURVE(41, "Filmkurve"), SOFT(42, "Weniger Nachschärfen"),
+    FPS25(43, "25 Bilder/s (Kino, nur Video)")
 }
 
 /**
@@ -104,6 +106,17 @@ object Looks {
                 LookTune(5, "Farbstufen", 0.5f, "wenige (plakativ)", "viele (weich)"),
                 LookTune(6, "Helligkeit", 0.5f, "dunkler", "heller")
             )),
+        LookDef(34, "Spiegelreflex", 0,
+            listOf(LookPart.DOF, LookPart.HILITES, LookPart.FILMCURVE, LookPart.GRAIN, LookPart.SOFT, LookPart.FPS25),
+            s(LookPart.DOF, LookPart.HILITES, LookPart.FILMCURVE, LookPart.GRAIN, LookPart.SOFT, LookPart.FPS25), 0, 0.8f,
+            listOf(
+                LookTune(0, "Unschärfe", 0.5f, "wenig", "stark"),
+                LookTune(1, "Bokeh-Lichter", 0.5f, "dezent", "kräftig"),
+                LookTune(2, "Körnung", 0.35f, "fein", "kräftig"),
+                LookTune(3, "Farbe", 0.5f, "kühl", "warm")
+            ),
+            holiday = Holiday(floatArrayOf(1f, 1f, 1f), floatArrayOf(0f, 0f, 0f), 1f, 1f, 0.28f,
+                greeting = "", font = "lobster", textColor = 0, strokeColor = 0)),
         LookDef(32, "Wind", 3, listOf(LookPart.WIND, LookPart.LEAVES, LookPart.BEHIND), s(LookPart.WIND, LookPart.LEAVES), 3, 0.7f,
             holiday = Holiday(floatArrayOf(0.97f, 1.02f, 1.06f), floatArrayOf(0.01f, 0.02f, 0.03f), 1.1f, 1.08f, 0.2f,
                 greeting = "", font = "lobster", textColor = 0, strokeColor = 0)),
@@ -361,7 +374,7 @@ uniform float uLook;
 uniform float uStr;
 uniform float uTextFlip;
 uniform float uStampAsp;
-uniform float uF[39];
+uniform float uF[44];
 uniform float uP[8];
 uniform sampler2D uHoli;
 uniform sampler2D uDeco;
@@ -690,6 +703,32 @@ void main() {
         float o = 0.004 * s;
         c = vec3(scene(st + vec2(o, 0.0)).r, scene(st).g, scene(st - vec2(o, 0.0)).b);
     } else c = scene(st);
+    // ---- Spiegelreflex: Hintergrund unscharf (Person scharf), helle Stellen werden zu runden Bokeh-Scheiben ----
+    float pmask = 1.0;
+    if (uMaskOn > 0.5) pmask = smoothstep(0.3, 0.7, texture2D(uMask, uMA * t + uMB).r);
+    if (uF[39] > 0.5 && uMaskOn > 0.5 && pmask < 0.98) {
+        float R = mix(0.008, 0.034, uP[0]) * (0.6 + 0.4 * s) * (1.0 - pmask);
+        float hk = uF[40] > 0.5 ? mix(2.0, 14.0, uP[1]) : 0.0;
+        vec3 acc = vec3(0.0); float wsum = 0.0;
+        for (int i = 0; i < 28; i++) {
+            float fi = float(i);
+            float r = sqrt((fi + 0.5) / 28.0);
+            float a = fi * 2.39996;
+            vec2 o = vec2(cos(a), sin(a) * asp) * r * R;
+            vec3 sm = scene(st + o);
+            float pm2 = smoothstep(0.3, 0.7, texture2D(uMask, uMA * (t + o) + uMB).r);
+            float hl = smoothstep(0.82, 1.0, lum(sm));
+            float w = (1.0 + hk * hl) * (1.0 - 0.92 * pm2);
+            acc += sm * w; wsum += w;
+        }
+        if (wsum > 0.01) c = mix(c, acc / wsum, 1.0 - pmask);
+    }
+    // Weniger Nachschärfen: Handy-Überschärfung sanft zurücknehmen (vor allem auf der Person)
+    if (uF[42] > 0.5) {
+        vec2 px = vec2(1.0 / uSize.x, 1.0 / uSize.y) * 1.2;
+        vec3 bl = (scene(st + vec2(px.x, 0.0)) + scene(st - vec2(px.x, 0.0)) + scene(st + vec2(0.0, px.y)) + scene(st - vec2(0.0, px.y))) * 0.25;
+        c = mix(c, bl, 0.55 * pmask * s);
+    }
     if (uLook > 5.5 && uLook < 6.5) c = (c * 2.0 + scene(st + vec2(0.003, 0.0)) + scene(st - vec2(0.003, 0.0))) * 0.25;
 
     // ---- Farbstimmung ----
@@ -787,6 +826,21 @@ void main() {
         }
         g *= vec3(1.02, 1.0, 0.94);
     }
+    else if (uLook > 33.5 && uLook < 34.5) {
+        g = c;
+        if (uF[41] > 0.5) {
+            // Filmkurve: weiche Lichter (kein Ausfressen), satte, leicht angehobene Schatten, Hauttöne schonen
+            vec3 x = c * 0.92;
+            x = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+            x = con(x * 1.06, 1.06);
+            float Lx = lum(x);
+            x = sat(x, mix(1.1, 0.95, smoothstep(0.6, 1.0, Lx)));
+            vec3 warm = mix(vec3(0.95, 1.0, 1.06), vec3(1.05, 1.0, 0.92), uP[3]);
+            x *= mix(vec3(1.0), warm, 0.8);
+            x = mix(x, x * vec3(0.97, 1.0, 1.03), 1.0 - smoothstep(0.0, 0.35, Lx)); // kühle Schatten
+            g = x;
+        }
+    }
     else {
         g = con(sat(c, uGr.x), uGr.y) * uGm + uGa;
     }
@@ -834,6 +888,7 @@ void main() {
         float gn = h1(t * uSize * 0.5 + vec2(fr * 1.31, fr * 2.17)) - 0.5;
         float k = 0.12;
         if (uLook < 1.5) k = 0.2;
+        if (uLook > 33.5 && uLook < 34.5) k = mix(0.025, 0.11, uP[2]) * (1.2 - lum(c) * 0.6) / max(s, 0.2);
         c += gn * k * s;
     }
     if (uF[1] > 0.5) {
@@ -1070,14 +1125,14 @@ void main() {
         /** Feinregler-Werte uP[0..7] */
         val tune: FloatArray = FloatArray(8) { 0.5f }
     ) {
-        val flags = FloatArray(39).also { a ->
+        val flags = FloatArray(44).also { a ->
             parts.forEach { if (it.idx < a.size) a[it.idx] = 1f }
             // uF[30] = Deko-Bild aktiv (Grußtext und/oder Deko)
             a[31] = 0f
             a[30] = if (LookPart.GREETING in parts || LookPart.DECOR in parts) 1f else 0f
         }
         val holiday: Holiday? get() = def(look)?.holiday
-        val needsMask get() = LookPart.BEHIND in parts && listOf(LookPart.PARTICLES, LookPart.RAIN, LookPart.SPRITES,
+        val needsMask get() = LookPart.DOF in parts || LookPart.BEHIND in parts && listOf(LookPart.PARTICLES, LookPart.RAIN, LookPart.SPRITES,
             LookPart.CONFETTI, LookPart.FIREWORK, LookPart.SNOW, LookPart.WIND, LookPart.LEAVES, LookPart.BUBBLES, LookPart.FLOW).any { it in parts }
     }
 }
