@@ -11,21 +11,22 @@
 <text x="48" y="96.5" text-anchor="end" fill="#777">10</text>
 <line x1="56" x2="840" y1="30.0" y2="30.0" stroke="#e6e6e6"/>
 <text x="48" y="34.0" text-anchor="end" fill="#777">13</text>
-<rect x="57.0" y="258.1" width="54.0" height="21.9" fill="#f5c033" opacity="0.7"><title>2026-12-01: +1</title></rect>
-<rect x="113.0" y="192.5" width="54.0" height="87.5" fill="#f5c033" opacity="0.7"><title>2026-12-02: +4</title></rect>
-<rect x="169.0" y="214.4" width="54.0" height="65.6" fill="#f5c033" opacity="0.7"><title>2026-12-03: +3</title></rect>
-<rect x="225.0" y="214.4" width="54.0" height="65.6" fill="#f5c033" opacity="0.7"><title>2026-12-04: +3</title></rect>
-<rect x="281.0" y="280.0" width="54.0" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-05: +0</title></rect>
-<rect x="337.0" y="280.0" width="54.0" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-06: +0</title></rect>
-<rect x="393.0" y="258.1" width="54.0" height="21.9" fill="#f5c033" opacity="0.7"><title>2026-12-07: +1</title></rect>
-<rect x="449.0" y="258.1" width="54.0" height="21.9" fill="#f5c033" opacity="0.7"><title>2026-12-08: +1</title></rect>
-<rect x="505.0" y="280.0" width="54.0" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-09: +0</title></rect>
-<rect x="561.0" y="280.0" width="54.0" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-10: +0</title></rect>
-<rect x="617.0" y="280.0" width="54.0" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-11: +0</title></rect>
-<rect x="673.0" y="280.0" width="54.0" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-12: +0</title></rect>
-<rect x="729.0" y="280.0" width="54.0" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-13: +0</title></rect>
-<rect x="785.0" y="280.0" width="54.0" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-14: +0</title></rect>
-<polyline points="56.0,260.8 56.1,260.8 108.6,241.5 108.8,241.5 109.3,241.5 114.7,183.8 142.7,126.2 185.8,106.9 203.3,106.9 221.4,68.5 247.5,68.5 285.5,68.5 307.3,68.5 326.7,68.5 360.2,68.5 390.5,68.5 392.0,68.5 394.4,49.2 436.4,30.0 479.0,30.0 522.8,30.0 563.3,30.0 614.2,30.0 656.4,30.0 704.1,30.0 752.9,30.0 797.3,30.0 840.0,30.0" fill="none" stroke="#1c4a96" stroke-width="2.5"/>
-<text x="56" y="308" fill="#777">01.12.2026</text><text x="840" y="308" text-anchor="end" fill="#777">14.12.2026</text>
+<rect x="57.0" y="258.1" width="50.3" height="21.9" fill="#f5c033" opacity="0.7"><title>2026-12-01: +1</title></rect>
+<rect x="109.3" y="192.5" width="50.3" height="87.5" fill="#f5c033" opacity="0.7"><title>2026-12-02: +4</title></rect>
+<rect x="161.5" y="214.4" width="50.3" height="65.6" fill="#f5c033" opacity="0.7"><title>2026-12-03: +3</title></rect>
+<rect x="213.8" y="214.4" width="50.3" height="65.6" fill="#f5c033" opacity="0.7"><title>2026-12-04: +3</title></rect>
+<rect x="266.1" y="280.0" width="50.3" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-05: +0</title></rect>
+<rect x="318.3" y="280.0" width="50.3" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-06: +0</title></rect>
+<rect x="370.6" y="258.1" width="50.3" height="21.9" fill="#f5c033" opacity="0.7"><title>2026-12-07: +1</title></rect>
+<rect x="422.9" y="258.1" width="50.3" height="21.9" fill="#f5c033" opacity="0.7"><title>2026-12-08: +1</title></rect>
+<rect x="475.1" y="280.0" width="50.3" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-09: +0</title></rect>
+<rect x="527.4" y="280.0" width="50.3" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-10: +0</title></rect>
+<rect x="579.7" y="280.0" width="50.3" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-11: +0</title></rect>
+<rect x="631.9" y="280.0" width="50.3" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-12: +0</title></rect>
+<rect x="684.2" y="280.0" width="50.3" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-13: +0</title></rect>
+<rect x="736.5" y="280.0" width="50.3" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-14: +0</title></rect>
+<rect x="788.7" y="280.0" width="50.3" height="0.0" fill="#f5c033" opacity="0.7"><title>2026-12-15: +0</title></rect>
+<polyline points="56.0,260.8 56.1,260.8 104.8,241.5 105.0,241.5 105.5,241.5 110.5,183.8 136.5,126.2 176.4,106.9 192.6,106.9 209.4,68.5 233.6,68.5 268.8,68.5 289.1,68.5 307.1,68.5 338.1,68.5 366.2,68.5 367.6,68.5 369.8,49.2 408.8,30.0 448.3,30.0 488.9,30.0 526.4,30.0 573.7,30.0 612.8,30.0 657.1,30.0 702.3,30.0 743.5,30.0 783.1,30.0 840.0,30.0" fill="none" stroke="#1c4a96" stroke-width="2.5"/>
+<text x="56" y="308" fill="#777">01.12.2026</text><text x="840" y="308" text-anchor="end" fill="#777">15.12.2026</text>
 <text x="840" y="18" text-anchor="end" fill="#1c4a96">— gesamt</text><text x="750" y="18" text-anchor="end" fill="#c9971c">▮ neu je Tag</text>
 </svg>
