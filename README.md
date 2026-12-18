@@ -1,6 +1,6 @@
 # MoCam – Download-Statistik
 
-Stand: 18.12.2026 05:28 UTC · automatisch alle 6 Stunden und vor jeder neuen Version
+Stand: 18.12.2026 12:52 UTC · automatisch alle 6 Stunden und vor jeder neuen Version
 
 | Kennzahl | Wert |
 | --- | --- |
