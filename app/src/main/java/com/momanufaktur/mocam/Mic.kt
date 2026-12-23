@@ -34,9 +34,48 @@ class MicRouter(private val ctx: Context) {
 
     fun btInput(): AudioDeviceInfo? = inputs().firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
 
-    /** Ein Bluetooth-Headset/-Mikrofon mit Sprachkanal (HFP) ist verbunden. */
+    private fun isBtType(t: Int) = t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+        t == 26 /* TYPE_BLE_HEADSET */ || t == 27 /* TYPE_BLE_SPEAKER */
+
+    /**
+     * Irgendein Bluetooth-Audiogerät ist verbunden. Manche Geräte (z. B. Huawei) melden den Sprachkanal (SCO)
+     * erst, wenn er geöffnet ist – deshalb zählen auch A2DP und das verbundene Headset-Profil.
+     */
     fun btAvailable(): Boolean = btInput() != null ||
-        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+        am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isBtType(it.type) } ||
+        am.getDevices(AudioManager.GET_DEVICES_INPUTS).any { isBtType(it.type) } ||
+        headsetProfileConnected() == true
+
+    /** Bluetooth-Headset-Profil (HFP) verbunden? null = unbekannt (keine Berechtigung). */
+    @SuppressLint("MissingPermission")
+    fun headsetProfileConnected(): Boolean? = try {
+        @Suppress("DEPRECATION")
+        val a = android.bluetooth.BluetoothAdapter.getDefaultAdapter()
+        a?.getProfileConnectionState(android.bluetooth.BluetoothProfile.HEADSET) == android.bluetooth.BluetoothProfile.STATE_CONNECTED
+    } catch (e: SecurityException) { null } catch (e: Exception) { null }
+
+    /** Alles, was Android meldet – zum Abfotografieren, wenn etwas nicht klappt. */
+    @Suppress("DEPRECATION")
+    fun diagnose(): String {
+        fun t(d: AudioDeviceInfo) = "${typeName(d.type)} „${d.productName}“"
+        val ins = inputs().joinToString("\n  ") { t(it) }
+        val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString("\n  ") { t(it) }
+        val hfp = when (headsetProfileConnected()) { true -> "verbunden"; false -> "nicht verbunden"; null -> "unbekannt" }
+        return "Eingänge:\n  $ins\nAusgänge:\n  $outs\nHeadset-Profil (HFP): $hfp\n" +
+            "SCO außerhalb von Anrufen möglich: ${am.isBluetoothScoAvailableOffCall}\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+    }
+
+    private fun typeName(t: Int) = when (t) {
+        AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Handy-Mikro"
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Lautsprecher"
+        AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Hörmuschel"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "BT-Sprache (SCO)"
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "BT-Musik (A2DP)"
+        26 -> "BT LE Headset"; 27 -> "BT LE Lautsprecher"
+        AudioDeviceInfo.TYPE_USB_DEVICE -> "USB"; AudioDeviceInfo.TYPE_USB_HEADSET -> "USB-Headset"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Kabel-Headset"; AudioDeviceInfo.TYPE_TELEPHONY -> "Telefonie"
+        else -> "Typ $t"
+    }
 
     fun usbInput(): AudioDeviceInfo? = inputs().firstOrNull {
         it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
@@ -48,9 +87,7 @@ class MicRouter(private val ctx: Context) {
     /** Gerätename des Bluetooth-Mikrofons (z. B. „Razer Seiren BT“). */
     fun btName(): String {
         val n = btInput()?.productName?.toString()?.takeIf { it.isNotBlank() }
-            ?: am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull {
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-            }?.productName?.toString()
+            ?: am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { isBtType(it.type) }?.productName?.toString()
         return n?.takeIf { it.isNotBlank() } ?: "Bluetooth"
     }
 
@@ -96,10 +133,10 @@ class MicRouter(private val ctx: Context) {
         }
         try {
             if (Build.VERSION.SDK_INT >= 31) {
-                val dev = am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
+                val dev = am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == 26 }
                 if (dev == null) { answer(false); return }
                 val l = AudioManager.OnCommunicationDeviceChangedListener { d ->
-                    val on = d?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                    val on = d?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || d?.type == 26
                     if (on) { btConnected = true; answer(true) }
                     else if (btConnected) { btConnected = false; onBtLost?.invoke() }
                 }
@@ -107,7 +144,7 @@ class MicRouter(private val ctx: Context) {
                 commListener = l
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
                 if (!am.setCommunicationDevice(dev)) { answer(false); return }
-                if (am.communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) { btConnected = true; answer(true) }
+                if (am.communicationDevice?.type == dev.type) { btConnected = true; answer(true) }
             } else {
                 val r = object : BroadcastReceiver() {
                     override fun onReceive(c: Context, i: Intent) {
@@ -122,8 +159,13 @@ class MicRouter(private val ctx: Context) {
                 ctx.registerReceiver(r, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
                 scoReceiver = r
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
+                Log.i(TAG, "startBluetoothSco, offCall=${am.isBluetoothScoAvailableOffCall}")
                 am.startBluetoothSco()
                 am.isBluetoothScoOn = true
+                // Schon verbunden (z. B. noch offen)? Dann kommt evtl. kein neues Ereignis
+                if (am.isBluetoothScoOn && btInput() != null && Build.VERSION.SDK_INT >= 23) {
+                    main.postDelayed({ if (!btConnected && btInput() != null) { btConnected = true; answer(true) } }, 1500)
+                }
             }
         } catch (e: Exception) {
             Log.w(TAG, "SCO", e)

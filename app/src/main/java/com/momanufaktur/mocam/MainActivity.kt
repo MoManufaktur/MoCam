@@ -2448,7 +2448,7 @@ class MainActivity : AppCompatActivity() {
         openEditor("🎤 Mikrofon") {
             editorContent.addView(uiText("Erkannt: " + inputDevicesText(), 12f, Color.argb(200, 255, 255, 255)))
             uiSection("Quelle")
-            val bt = if (mic.btAvailable()) "Bluetooth: ${mic.btName()}" else "Bluetooth (nicht verbunden)"
+            val bt = if (mic.btAvailable()) "Bluetooth: ${mic.btName()}" else "Bluetooth"
             val usb = mic.usbInput()?.let { "USB/Kabel: ${mic.nameOf(it)}" } ?: "USB/Kabel (nicht angeschlossen)"
             uiChoice(listOf("Automatisch", "Handy", bt, usb), MIC_MODES.indexOf(settings.micMode).coerceAtLeast(0)) { i ->
                 settings.micMode = MIC_MODES[i]
@@ -2465,6 +2465,12 @@ class MainActivity : AppCompatActivity() {
             editorContent.addView(uiChip("🎚 Test starten / stoppen") { toggleMicTest(bar, info) }, wrapLp(0))
             editorContent.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(10)).apply { topMargin = dp(6) })
             editorContent.addView(info)
+            uiSection("Diagnose")
+            val diag = uiText(mic.diagnose(), 11f, Color.argb(190, 255, 255, 255))
+            editorContent.addView(diag)
+            editorContent.addView(uiChip("↻ Aktualisieren") { diag.text = mic.diagnose() }, wrapLp(0))
+            if (Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT))
+                editorContent.addView(uiChip("Bluetooth-Berechtigung erteilen") { btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) }, wrapLp(0))
             uiSection("Bluetooth: Ton-Versatz")
             uiSlider("Versatz", -500f, 500f, settings.micOffsetMs.toFloat(),
                 fmt = { v -> "${(v / 10f).roundToInt() * 10} ms" }) { v -> settings.micOffsetMs = (v / 10f).roundToInt() * 10 }
@@ -2509,10 +2515,10 @@ class MainActivity : AppCompatActivity() {
         }
         val wantBt = settings.micMode == "bluetooth" || (settings.micMode == "auto" && mic.btAvailable())
         if (wantBt) {
-            if (!mic.btAvailable()) { info.text = "Kein Bluetooth-Mikrofon verbunden"; return }
             info.text = "🎤 Mikrofon wird verbunden …"
             mic.connectBt(5000) { ok ->
-                if (ok) run(mic.btInput(), true) else info.text = "Bluetooth-Mikrofon antwortet nicht (5 s). Ist es eingeschaltet und verbunden?"
+                if (ok) run(mic.btInput(), true) else info.text = "Bluetooth-Mikrofon antwortet nicht (5 s). Ist es eingeschaltet, verbunden und " +
+                    "in den Bluetooth-Einstellungen „Anrufe“/„Telefon-Audio“ aktiviert? Diagnose siehe unten."
             }
         } else run(null, false)
     }
@@ -3000,7 +3006,6 @@ class MainActivity : AppCompatActivity() {
         val btOk = mic.btAvailable()
         when {
             mode == "bluetooth" || (mode == "auto" && btOk) -> {
-                if (!btOk) { askPhoneMic("Kein Bluetooth-Mikrofon verbunden."); return }
                 if (Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
                     btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
                     toast("Bitte Bluetooth erlauben und dann nochmal aufnehmen")
@@ -3016,7 +3021,8 @@ class MainActivity : AppCompatActivity() {
                     if (ok) startRecordingNow(mic.btInput(), true)
                     else {
                         updateUi()
-                        askPhoneMic("Das Bluetooth-Mikrofon ${mic.btName()} hat sich nicht innerhalb von 5 Sekunden verbunden.")
+                        askPhoneMic("Das Bluetooth-Mikrofon hat sich nicht innerhalb von 5 Sekunden verbunden. " +
+                            "Prüfe in den Bluetooth-Einstellungen des Handys beim Mikrofon, ob „Anrufe“/„Telefon-Audio“ aktiviert ist.")
                     }
                 }
             }
