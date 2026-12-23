@@ -62,7 +62,8 @@ class MicRouter(private val ctx: Context) {
         val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).joinToString("\n  ") { t(it) }
         val hfp = when (headsetProfileConnected()) { true -> "verbunden"; false -> "nicht verbunden"; null -> "unbekannt" }
         return "Eingänge:\n  $ins\nAusgänge:\n  $outs\nHeadset-Profil (HFP): $hfp\n" +
-            "SCO außerhalb von Anrufen möglich: ${am.isBluetoothScoAvailableOffCall}\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+            "SCO außerhalb von Anrufen möglich: ${am.isBluetoothScoAvailableOffCall}\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+            "Protokoll:\n" + events()
     }
 
     private fun typeName(t: Int) = when (t) {
@@ -101,6 +102,21 @@ class MicRouter(private val ctx: Context) {
         else -> d.productName?.toString() ?: "Mikrofon"
     }
 
+    // ---------------- Protokoll (für die Diagnose) ----------------
+    companion object {
+        const val TAG = "MoCamMic"
+        private val events = ArrayDeque<String>()
+        private val fmt = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.GERMANY)
+        fun log(msg: String) {
+            Log.i(TAG, msg)
+            synchronized(events) {
+                events.addLast(fmt.format(java.util.Date()) + "  " + msg)
+                while (events.size > 14) events.removeFirst()
+            }
+        }
+        fun events(): String = synchronized(events) { if (events.isEmpty()) "–" else events.joinToString("\n") }
+    }
+
     // ---------------- Bluetooth-Kanal (SCO) ----------------
 
     @Volatile var btConnected = false; private set
@@ -137,6 +153,7 @@ class MicRouter(private val ctx: Context) {
                 if (dev == null) { answer(false); return }
                 val l = AudioManager.OnCommunicationDeviceChangedListener { d ->
                     val on = d?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || d?.type == 26
+                    log("Kommunikationsgerät: ${d?.productName} (Typ ${d?.type})")
                     if (on) { btConnected = true; answer(true) }
                     else if (btConnected) { btConnected = false; onBtLost?.invoke() }
                 }
@@ -148,7 +165,9 @@ class MicRouter(private val ctx: Context) {
             } else {
                 val r = object : BroadcastReceiver() {
                     override fun onReceive(c: Context, i: Intent) {
-                        when (i.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -1)) {
+                        val st = i.getIntExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, -1)
+                        log("SCO-Status: " + when (st) { 1 -> "verbunden"; 0 -> "getrennt"; 2 -> "verbindet …"; else -> "Fehler ($st)" })
+                        when (st) {
                             AudioManager.SCO_AUDIO_STATE_CONNECTED -> { btConnected = true; answer(true) }
                             AudioManager.SCO_AUDIO_STATE_DISCONNECTED -> if (btConnected) {
                                 btConnected = false; onBtLost?.invoke()
@@ -159,7 +178,7 @@ class MicRouter(private val ctx: Context) {
                 ctx.registerReceiver(r, IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED))
                 scoReceiver = r
                 am.mode = AudioManager.MODE_IN_COMMUNICATION
-                Log.i(TAG, "startBluetoothSco, offCall=${am.isBluetoothScoAvailableOffCall}")
+                log("Verbinde Bluetooth (SCO), offCall=${am.isBluetoothScoAvailableOffCall}")
                 am.startBluetoothSco()
                 am.isBluetoothScoOn = true
                 // Schon verbunden (z. B. noch offen)? Dann kommt evtl. kein neues Ereignis
@@ -172,10 +191,35 @@ class MicRouter(private val ctx: Context) {
             answer(false)
             return
         }
-        val t = Runnable { answer(btConnected) }
+        val t = Runnable { if (!btConnected) log("Keine Verbindung nach ${timeoutMs / 1000} s"); answer(btConnected) }
         timeout = t
         main.postDelayed(t, timeoutMs)
+        startWatchdog()
     }
+
+    /**
+     * Wächter: Setzt eine andere App (z. B. eine Streaming-App) den Audiomodus zurück oder schaltet den
+     * Bluetooth-Kanal ab, holt MoCam ihn zurück und schreibt es ins Protokoll.
+     */
+    private val watchdog = object : Runnable {
+        @Suppress("DEPRECATION")
+        override fun run() {
+            if (!active) return
+            try {
+                if (am.mode != AudioManager.MODE_IN_COMMUNICATION) {
+                    log("Audiomodus wurde von außen auf ${am.mode} gesetzt – zurückgeholt")
+                    am.mode = AudioManager.MODE_IN_COMMUNICATION
+                }
+                if (Build.VERSION.SDK_INT < 31 && btConnected && !am.isBluetoothScoOn) {
+                    log("Bluetooth-Kanal wurde von außen abgeschaltet – neu geöffnet")
+                    am.startBluetoothSco(); am.isBluetoothScoOn = true
+                }
+            } catch (e: Exception) { log("Wächter: ${e.message}") }
+            main.postDelayed(this, 1000)
+        }
+    }
+
+    private fun startWatchdog() { main.removeCallbacks(watchdog); main.postDelayed(watchdog, 1000) }
 
     /** Kanal schließen, Modus zurücksetzen, Empfänger abmelden – sonst hängt die Tonausgabe am Headset. */
     @Suppress("DEPRECATION")
@@ -183,7 +227,9 @@ class MicRouter(private val ctx: Context) {
     fun release() {
         timeout?.let { main.removeCallbacks(it) }
         timeout = null
+        main.removeCallbacks(watchdog)
         if (!active) return
+        log("Bluetooth-Kanal freigegeben")
         active = false
         btConnected = false
         try {
@@ -203,7 +249,6 @@ class MicRouter(private val ctx: Context) {
         try { am.mode = prevMode } catch (_: Exception) { }
     }
 
-    companion object { const val TAG = "MoCamMic" }
 }
 
 /**
@@ -234,27 +279,36 @@ class ExtAudioRecorder(
     @SuppressLint("MissingPermission")
     fun start(): Boolean {
         val rates = if (bluetooth) intArrayOf(16000, 8000, 48000) else intArrayOf(48000, 44100, 16000)
-        val sources = if (bluetooth) intArrayOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+        // Im Kommunikationsmodus legt Android VOICE_COMMUNICATION zuverlässig auf Bluetooth, MIC nicht auf jedem Gerät
+        val sources = if (bluetooth) intArrayOf(MediaRecorder.AudioSource.VOICE_COMMUNICATION, MediaRecorder.AudioSource.MIC)
             else intArrayOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.CAMCORDER)
-        loop@ for (src in sources) for (sr in rates) {
+        var src = 0
+        loop@ for (s0 in sources) for (sr in rates) {
             val min = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             if (min <= 0) continue
             val r = try {
-                AudioRecord(src, sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 4, sr / 5 * 2))
+                AudioRecord(s0, sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min * 4, sr / 5 * 2))
             } catch (e: Exception) { null } ?: continue
             if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); continue }
             device?.let { try { r.preferredDevice = it } catch (_: Exception) { } }
             try { r.startRecording() } catch (e: Exception) { r.release(); continue }
             if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) { r.release(); continue }
-            rec = r; sampleRate = sr
+            rec = r; sampleRate = sr; src = s0
             break@loop
         }
         val r = rec ?: return false
         r.addOnRoutingChangedListener({ ar ->
             routed = ar.routedDevice
+            MicRouter.log("Aufnahme läuft über: ${routed?.productName} (Typ ${routed?.type})")
+            // Bluetooth gewählt, aber Android hat auf das Handy umgelegt: zurückfordern
+            if (bluetooth && routed?.type != AudioDeviceInfo.TYPE_BLUETOOTH_SCO && device != null) {
+                try { ar.preferredDevice = null; ar.preferredDevice = device } catch (_: Exception) { }
+            }
             onRouted?.invoke(routed)
         }, Handler(Looper.getMainLooper()))
         routed = r.routedDevice
+        MicRouter.log("Aufnahme gestartet: Quelle ${if (src == MediaRecorder.AudioSource.VOICE_COMMUNICATION) "VOICE_COMM" else "MIC/CAM"}, " +
+            "$sampleRate Hz, über ${routed?.productName} (Typ ${routed?.type})")
         running = true
         thread = Thread({ loop(r) }, "MoCamExtAudio").apply { start() }
         return true

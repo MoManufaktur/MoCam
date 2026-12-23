@@ -2523,10 +2523,12 @@ class MainActivity : AppCompatActivity() {
         } else run(null, false)
     }
 
-    private fun stopMicTest() {
+    private fun stopMicTest(resumeVoice: Boolean = true) {
         micTestTicker = null
+        val had = micTest != null
         micTest?.let { it.stop(); micTest = null; if (recording == null) mic.release() }
-        if (settings.voiceTrigger && recording == null) startVoice()
+        // Sprachauslöser erst wieder an, wenn wirklich ein Test lief (sonst würde er sich das Mikrofon schnappen)
+        if (had && resumeVoice && settings.voiceTrigger && recording == null) startVoice()
     }
 
     /** Anzeige der Tonquelle in der Video-Ansicht. Während der Aufnahme: die tatsächlich genutzte. */
@@ -3000,7 +3002,7 @@ class MainActivity : AppCompatActivity() {
     /** Wählt die Tonquelle (ggf. Bluetooth verbinden) und startet dann die Aufnahme. */
     private fun startRecording() {
         if (recording != null || micConnecting) return
-        stopMicTest()
+        stopMicTest(resumeVoice = false)
         if (settings.timelapse != 0 || !settings.audio || !granted(Manifest.permission.RECORD_AUDIO)) { startRecordingNow(null, false); return }
         val mode = settings.micMode
         val btOk = mic.btAvailable()
