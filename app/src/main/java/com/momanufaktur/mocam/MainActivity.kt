@@ -2469,6 +2469,12 @@ class MainActivity : AppCompatActivity() {
             val diag = uiText(mic.diagnose(), 11f, Color.argb(190, 255, 255, 255))
             editorContent.addView(diag)
             editorContent.addView(uiChip("↻ Aktualisieren") { diag.text = mic.diagnose() }, wrapLp(0))
+            editorContent.addView(uiChip("📤 Diagnose teilen") {
+                val txt = "MoCam ${BuildConfig.VERSION_NAME} – Mikrofon-Diagnose\nGewählt: ${micModeLabel()}\n\n" + mic.diagnose()
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, txt)
+                }, "Diagnose teilen"))
+            }, wrapLp(0))
             if (Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT))
                 editorContent.addView(uiChip("Bluetooth-Berechtigung erteilen") { btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) }, wrapLp(0))
             uiSection("Bluetooth: Ton-Versatz")
@@ -2499,6 +2505,7 @@ class MainActivity : AppCompatActivity() {
             if (!r.start()) { mic.release(); info.text = "Mikrofon ließ sich nicht starten"; return }
             micTest = r
             val t0 = android.os.SystemClock.uptimeMillis()
+            var lastLog = -1L
             val tick = object : Runnable {
                 override fun run() {
                     val m = micTest ?: return
@@ -2506,6 +2513,8 @@ class MainActivity : AppCompatActivity() {
                     bar.progressTintList = android.content.res.ColorStateList.valueOf(
                         if (m.level > 0.9f) Color.rgb(229, 57, 53) else if (m.level > 0.7f) Color.rgb(255, 213, 79) else Color.rgb(76, 175, 80))
                     info.text = "Quelle: ${mic.nameOf(m.routed)} · ${m.sampleRate / 1000} kHz – sprich oder reibe am Mikrofon"
+                    val el = android.os.SystemClock.uptimeMillis() - t0
+                    if (el / 2000 != lastLog) { lastLog = el / 2000; MicRouter.log(mic.stateLine(m.level, m.routed)) }
                     if (android.os.SystemClock.uptimeMillis() - t0 > 20000) { stopMicTest(); info.text = "Test beendet (20 s)" ; return }
                     bar.postDelayed(this, 80)
                 }
@@ -2998,6 +3007,7 @@ class MainActivity : AppCompatActivity() {
     private var extIsBt = false
     private var videoStartNs = 0L
     private var micConnecting = false
+    private var lastMicLogSec = -1L
 
     /** Wählt die Tonquelle (ggf. Bluetooth verbinden) und startet dann die Aufnahme. */
     private fun startRecording() {
@@ -3131,6 +3141,7 @@ class MainActivity : AppCompatActivity() {
                     // #8 Pegel
                     val amp = extRec?.level?.toDouble() ?: event.recordingStats.audioStats.audioAmplitude
                     if (s % 2 == 0L) updateMicLabel()
+                    extRec?.let { e -> if (s != lastMicLogSec && s % 2 == 0L) { lastMicLogSec = s; MicRouter.log("Aufnahme ${s}s: " + mic.stateLine(e.level, e.routed)) } }
                     audioLevel.progress = (amp * 100).roundToInt().coerceIn(0, 100)
                     audioLevel.progressTintList = android.content.res.ColorStateList.valueOf(
                         if (amp > 0.9) Color.rgb(229, 57, 53) else if (amp > 0.7) Color.rgb(255, 213, 79) else Color.rgb(76, 175, 80)

@@ -54,6 +54,11 @@ class MicRouter(private val ctx: Context) {
         a?.getProfileConnectionState(android.bluetooth.BluetoothProfile.HEADSET) == android.bluetooth.BluetoothProfile.STATE_CONNECTED
     } catch (e: SecurityException) { null } catch (e: Exception) { null }
 
+    /** Kurzer Zustand für das Protokoll (alle 2 s während Test/Aufnahme). */
+    @Suppress("DEPRECATION")
+    fun stateLine(level: Float, routed: AudioDeviceInfo?): String =
+        "Pegel ${(level * 100).toInt()} % · über ${routed?.productName} (Typ ${routed?.type}) · SCO an=${am.isBluetoothScoOn} · Modus=${am.mode}"
+
     /** Alles, was Android meldet – zum Abfotografieren, wenn etwas nicht klappt. */
     @Suppress("DEPRECATION")
     fun diagnose(): String {
@@ -111,7 +116,7 @@ class MicRouter(private val ctx: Context) {
             Log.i(TAG, msg)
             synchronized(events) {
                 events.addLast(fmt.format(java.util.Date()) + "  " + msg)
-                while (events.size > 14) events.removeFirst()
+                while (events.size > 40) events.removeFirst()
             }
         }
         fun events(): String = synchronized(events) { if (events.isEmpty()) "–" else events.joinToString("\n") }
