@@ -59,8 +59,17 @@ class PostProcessor(private val ctx: Context) {
         /** Rauschentfernung: 0 aus, 1 leicht, 2 mittel, 3 stark */
         val denoise: Int = 0,
         val sfx: String? = null,
-        val sfxVol: Float = 0.7f
-    )
+        val sfxVol: Float = 0.7f,
+        /** Ton von einem externen Mikrofon (Bluetooth/gewähltes Gerät), schon zum Video ausgerichtet */
+        val extAudio: File? = null,
+        /** intern: Originalvideo in der Galerie, wenn [input] eine Zwischendatei ist */
+        val original: Uri? = null,
+        /** intern: Ergebnis auf jeden Fall speichern (z. B. nach dem Einfügen des Mikrofontons) */
+        val forceSave: Boolean = false
+    ) {
+        /** Das Video in der Galerie, das am Ende ersetzt bzw. beim Abbrechen gelöscht wird */
+        val galleryUri: Uri get() = original ?: input
+    }
 
     /** Status-Meldungen für die Anzeige (läuft auf dem Hauptthread). */
     var onStatus: ((String?) -> Unit)? = null
@@ -97,7 +106,8 @@ class PostProcessor(private val ctx: Context) {
         currentTransformer = null
         stopProgress()
         bg.execute {
-            try { ctx.contentResolver.delete(job.input, null, null) } catch (e: Exception) { Log.w(TAG, "Löschen", e) }
+            try { ctx.contentResolver.delete(job.galleryUri, null, null) } catch (e: Exception) { Log.w(TAG, "Löschen", e) }
+            if (job.original != null) job.input.path?.let { File(it).delete() }
             main.post {
                 onDone?.invoke(null, "Abgebrochen – Video gelöscht")
                 finishJob()
@@ -124,6 +134,67 @@ class PostProcessor(private val ctx: Context) {
         busy = true
         tStart = System.currentTimeMillis()
         tRecognizeMs = 0L
+        if (job.extAudio != null) { mergeExtAudio(job); return }
+        process(job)
+    }
+
+    /**
+     * Schritt 0: Ton des externen Mikrofons unter das (stumme) Video legen. Das Ergebnis ist eine
+     * Zwischendatei, mit der dann ganz normal weitergearbeitet wird (Untertitel hören also den Mikrofonton).
+     */
+    private fun mergeExtAudio(job: Job) {
+        val wav = job.extAudio ?: return process(job)
+        onStatus?.invoke("🎙 Mikrofonton wird eingefügt …")
+        val out = File(ctx.cacheDir, "mic_${System.currentTimeMillis()}.mp4")
+        val video = EditedMediaItem.Builder(MediaItem.fromUri(job.input)).setRemoveAudio(true).build()
+        val audio = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(wav))).setRemoveVideo(true).build()
+        val composition = Composition.Builder(
+            EditedMediaItemSequence(listOf(video)), EditedMediaItemSequence(listOf(audio))).build()
+        val t = Transformer.Builder(ctx).addListener(object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                stopProgress()
+                if (cancelled) { out.delete(); return }
+                wav.delete()
+                process(job.copy(input = Uri.fromFile(out), extAudio = null, original = job.galleryUri, forceSave = true))
+            }
+            override fun onError(composition: Composition, exportResult: ExportResult, e: ExportException) {
+                stopProgress()
+                out.delete()
+                if (cancelled) return
+                Log.e(TAG, "Mikrofonton", e)
+                // Ton nicht verlieren: WAV in Musik/MoCam ablegen
+                val kept = try { keepWav(wav, job) } catch (t: Throwable) { false }
+                onDone?.invoke(null, if (kept) "Mikrofonton konnte nicht eingefügt werden – als WAV unter Musik/MoCam gespeichert"
+                    else "Mikrofonton konnte nicht eingefügt werden")
+                process(job.copy(extAudio = null))
+            }
+        }).build()
+        currentTransformer = t
+        t.start(composition, out.absolutePath)
+        startProgress(t)
+    }
+
+    private fun keepWav(wav: File, job: Job): Boolean {
+        val name = displayName(job.galleryUri).substringBeforeLast('.') + ".wav"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val v = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_MUSIC + "/" + MediaStoreUtil.FOLDER)
+            }
+            val uri = ctx.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, v) ?: return false
+            ctx.contentResolver.openOutputStream(uri)?.use { o -> wav.inputStream().use { it.copyTo(o) } }
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), MediaStoreUtil.FOLDER)
+            dir.mkdirs(); wav.copyTo(File(dir, name), true)
+        }
+        wav.delete()
+        return true
+    }
+
+    private fun process(job: Job) {
+        current = job
         if (job.subtitles) {
             onStatus?.invoke("💬 Untertitel werden erkannt …")
             bg.execute {
@@ -161,10 +232,10 @@ class PostProcessor(private val ctx: Context) {
             main.post { onDone?.invoke(null, "Keine Sprache erkannt – keine Untertitel") }
         }
         val lowerOverlay = buildLowerOverlay(job)
-        if (!burn && lowerOverlay == null && job.intro == null && job.outro == null && job.sfx == null && job.denoise == 0) {
+        if (!burn && lowerOverlay == null && job.intro == null && job.outro == null && job.sfx == null && job.denoise == 0 && !job.forceSave) {
             // Nichts am Video zu ändern – ggf. nur die .srt-Datei neben das Original legen
             if (srt) bg.execute {
-                val ok = try { saveSrt(displayName(job.input), job.folder, toSrt(captions)) } catch (t: Throwable) {
+                val ok = try { saveSrt(displayName(job.galleryUri), job.folder, toSrt(captions)) } catch (t: Throwable) {
                     Log.e(TAG, "SRT", t); false
                 }
                 main.post { onDone?.invoke(null, if (ok) "Untertitel als .srt gespeichert (Download/MoCam)" else "SRT konnte nicht gespeichert werden") }
@@ -236,7 +307,8 @@ class PostProcessor(private val ctx: Context) {
                             return@execute
                         }
                         if (uri != null) {
-                            try { ctx.contentResolver.delete(job.input, null, null) } catch (_: Exception) { }
+                            try { ctx.contentResolver.delete(job.galleryUri, null, null) } catch (_: Exception) { }
+                            if (job.original != null) job.input.path?.let { File(it).delete() }
                             // Für das Galerie-Vorschaubild: wo beginnt die eigentliche Aufnahme (nach dem Intro)?
                             val introSec = job.intro?.let { if (isImage(it)) job.introImageSec.toDouble() else durationSec(Uri.fromFile(it)) } ?: 0.0
                             if (introSec > 0) ctx.getSharedPreferences("mocam_meta", Context.MODE_PRIVATE).edit()
@@ -255,6 +327,13 @@ class PostProcessor(private val ctx: Context) {
                     outFile.delete()
                     if (cancelled) return
                     Log.e(TAG, "Export", exportException)
+                    // Zwischendatei mit Mikrofonton nicht verlieren: dann wenigstens die speichern
+                    if (job.original != null) bg.execute {
+                        val f = File(job.input.path ?: "")
+                        val uri = try { saveToGallery(f, job) } catch (t: Throwable) { null }
+                        if (uri != null) try { ctx.contentResolver.delete(job.original, null, null) } catch (_: Exception) { }
+                        f.delete()
+                    }
                     onDone?.invoke(null, "Bearbeitung fehlgeschlagen – Original bleibt erhalten")
                     finishJob()
                 }

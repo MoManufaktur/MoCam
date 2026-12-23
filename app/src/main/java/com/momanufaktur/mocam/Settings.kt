@@ -433,7 +433,10 @@ class Settings(ctx: Context) {
         get() = int("timelapse", 0)
         set(v) = p.edit().putInt("timelapse", v).apply()
 
-    /** #8 Mikrofon: "auto" (intern bzw. USB automatisch) oder "bluetooth". */
+    /** Ton-Versatz für externe Mikrofone in ms (+ = Ton kam zu spät und wird vorgezogen). */
+    var micOffsetMs: Int get() = int("micOffsetMs", 0); set(v) = p.edit().putInt("micOffsetMs", v).apply()
+
+    /** #8 Mikrofon: "auto" (Bluetooth falls verbunden, sonst Handy/USB), "phone", "bluetooth", "usb". */
     var micMode: String
         get() = p.getString("micMode", "auto") ?: "auto"
         set(v) = p.edit().putString("micMode", v).apply()

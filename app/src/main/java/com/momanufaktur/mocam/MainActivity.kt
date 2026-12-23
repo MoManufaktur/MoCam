@@ -96,6 +96,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var post: PostProcessor
     private var recordingFolder = ""
     private lateinit var audioLevel: android.widget.ProgressBar
+    private lateinit var micLabel: TextView
     private lateinit var shareBar: View
     private lateinit var shareButtons: LinearLayout
     private lateinit var btnGrid: TextView
@@ -215,6 +216,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val btPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            if (!ok) toast("Ohne Bluetooth-Berechtigung kann MoCam das Bluetooth-Mikrofon nicht nutzen")
+            updateMicLabel()
+        }
+
     private val pickIntro =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             if (uri != null) importClip(uri, projectClip("intro"), "intro")
@@ -326,6 +333,8 @@ class MainActivity : AppCompatActivity() {
         prompterView.playing = false
         recording?.stop()
         voice.stop()
+        stopMicTest()
+        if (recording == null) mic.release()
         sensorManager.unregisterListener(levelListener)
         overlay.removeCallbacks(histoTicker)
     }
@@ -397,6 +406,8 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
         audioLevel = findViewById(R.id.audioLevel)
+        micLabel = findViewById(R.id.micLabel)
+        micLabel.setOnClickListener { if (recording == null) { editorReturnToSettings = false; openMicEditor() } }
         shareBar = findViewById(R.id.shareBar)
         shareButtons = findViewById(R.id.shareButtons)
         btnGrid = findViewById(R.id.btnGrid)
@@ -766,8 +777,9 @@ class MainActivity : AppCompatActivity() {
                 textSize = 13f
                 setPadding(pad, dp(7), pad, dp(7))
                 gravity = Gravity.CENTER
-                setOnClickListener { editorReturnToSettings = false; open() }
-                setOnLongClickListener { toggle(!isOn()); styleLookChip(); true }
+                // Tippen = an/aus, lange drücken = Einstellungen
+                setOnClickListener { toggle(!isOn()); styleLookChip() }
+                setOnLongClickListener { editorReturnToSettings = false; open(); true }
             }
             filterBar.addView(tv, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
@@ -779,12 +791,12 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             setPadding(pad, dp(7), pad, dp(7))
             gravity = Gravity.CENTER
-            setOnClickListener { editorReturnToSettings = false; openLookEditor() }
-            setOnLongClickListener { setLookEnabled(!settings.lookEnabled); true }
+            setOnClickListener { setLookEnabled(!settings.lookEnabled) }
+            setOnLongClickListener { editorReturnToSettings = false; openLookEditor(); true }
         }
         filterBar.addView(lookChip, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
-        // Abkürzungen zu den Menüs: Tippen = Menü, lange drücken = an/aus
+        // Abkürzungen: Tippen = an/aus, lange drücken = Menü
         fxChip("🥸 Gesicht", { settings.faceEnabled }, ::setFaceEnabled) { openFaceEditor() }
         fxChip("🖼 Hintergrund", { settings.bgEnabled }, ::setBackgroundEnabled) { openBackgroundEditor() }
         fxChip("💬 Untertitel", { settings.subtitlesEnabled }, ::setSubtitlesEnabled) { openSubtitleEditor() }
@@ -806,11 +818,14 @@ class MainActivity : AppCompatActivity() {
                 textSize = 13f
                 setPadding(pad, dp(7), pad, dp(7))
                 gravity = Gravity.CENTER
+                // Tippen = Filter wählen, lange drücken = Regler
                 setOnClickListener {
                     selectFilter(i)
-                    if (i == Filters.ALL.size) openCustomFilterEditor()
+                    if (i == Filters.ALL.size && !settings.flag("hintCustomFilter")) {
+                        settings.setFlag("hintCustomFilter"); toast("Lange drücken öffnet die Regler")
+                    }
                 }
-                if (i != Filters.ALL.size) setOnLongClickListener { openCustomFilterEditor(); true }
+                setOnLongClickListener { openCustomFilterEditor(); true }
             }
             val lp = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1431,7 +1446,7 @@ class MainActivity : AppCompatActivity() {
 
         // 3. Mikrofon
         entry("🎤 Mikrofon",
-            if (settings.micMode == "bluetooth") "Bluetooth-Headset" else "Automatisch (intern / USB)") {
+            micModeLabel()) {
             openMicEditor()
         }
 
@@ -2419,16 +2434,125 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val MIC_MODES = listOf("auto", "phone", "bluetooth", "usb")
+
+    private fun micModeLabel(m: String = settings.micMode): String = when (m) {
+        "phone" -> "Handy-Mikrofon"
+        "bluetooth" -> "Bluetooth" + (if (mic.btAvailable()) " (${mic.btName()})" else "")
+        "usb" -> "USB-/Kabel-Mikrofon"
+        else -> "Automatisch" + (if (mic.btAvailable()) " → ${mic.btName()}" else "")
+    }
+
     private fun openMicEditor() {
+        stopMicTest()
         openEditor("🎤 Mikrofon") {
             editorContent.addView(uiText("Erkannt: " + inputDevicesText(), 12f, Color.argb(200, 255, 255, 255)))
             uiSection("Quelle")
-            uiChoice(listOf("Automatisch (intern / USB)", "Bluetooth-Headset"), if (settings.micMode == "bluetooth") 1 else 0) { i ->
-                settings.micMode = if (i == 1) "bluetooth" else "auto"
+            val bt = if (mic.btAvailable()) "Bluetooth: ${mic.btName()}" else "Bluetooth (nicht verbunden)"
+            val usb = mic.usbInput()?.let { "USB/Kabel: ${mic.nameOf(it)}" } ?: "USB/Kabel (nicht angeschlossen)"
+            uiChoice(listOf("Automatisch", "Handy", bt, usb), MIC_MODES.indexOf(settings.micMode).coerceAtLeast(0)) { i ->
+                settings.micMode = MIC_MODES[i]
+                stopMicTest()
+                if (MIC_MODES[i] == "bluetooth" && Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT))
+                    btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                updateMicLabel()
             }
-            editorContent.addView(uiText("USB-Mikrofone werden automatisch genutzt. Der Pegel erscheint während der Aufnahme oben (rot = zu laut).",
+            editorContent.addView(uiText("Automatisch: Bluetooth-Mikrofon, wenn eins verbunden ist, sonst Handy bzw. USB. " +
+                "Klappt Bluetooth nicht, fragt MoCam nach, statt heimlich umzuschalten.", 11f, Color.argb(170, 255, 255, 255)))
+            uiSection("Pegel testen")
+            val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+            val info = uiText("", 12f, Color.argb(200, 255, 255, 255))
+            editorContent.addView(uiChip("🎚 Test starten / stoppen") { toggleMicTest(bar, info) }, wrapLp(0))
+            editorContent.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(10)).apply { topMargin = dp(6) })
+            editorContent.addView(info)
+            uiSection("Bluetooth: Ton-Versatz")
+            uiSlider("Versatz", -500f, 500f, settings.micOffsetMs.toFloat(),
+                fmt = { v -> "${(v / 10f).roundToInt() * 10} ms" }) { v -> settings.micOffsetMs = (v / 10f).roundToInt() * 10 }
+            editorContent.addView(uiText("Läuft der Ton im Video hinterher, Regler nach rechts (+). Kommt er zu früh, nach links. " +
+                "Bluetooth-Ton kommt in Telefonqualität (HFP) – das ist eine Grenze von Bluetooth, nicht der App.",
                 11f, Color.argb(170, 255, 255, 255)))
         }
+    }
+
+    // ---- Mikrofon-Pegeltest (vor der Aufnahme) ----
+    private var micTest: ExtAudioRecorder? = null
+    private var micTestTicker: Runnable? = null
+
+    private fun toggleMicTest(bar: android.widget.ProgressBar, info: TextView) {
+        if (micTest != null) { stopMicTest(); info.text = "Test beendet"; bar.progress = 0; return }
+        if (!granted(Manifest.permission.RECORD_AUDIO)) { toast("Mikrofon-Berechtigung fehlt"); return }
+        voice.stop()
+        fun run(btDev: android.media.AudioDeviceInfo?, isBt: Boolean) {
+            val dev = when {
+                isBt -> btDev
+                settings.micMode == "phone" -> mic.builtinInput()
+                settings.micMode == "usb" -> mic.usbInput()
+                else -> null
+            }
+            val r = ExtAudioRecorder(dev, isBt, File(cacheDir, "mictest.wav")).apply { monitorOnly = true }
+            if (!r.start()) { mic.release(); info.text = "Mikrofon ließ sich nicht starten"; return }
+            micTest = r
+            val t0 = android.os.SystemClock.uptimeMillis()
+            val tick = object : Runnable {
+                override fun run() {
+                    val m = micTest ?: return
+                    bar.progress = (m.level * 100).roundToInt()
+                    bar.progressTintList = android.content.res.ColorStateList.valueOf(
+                        if (m.level > 0.9f) Color.rgb(229, 57, 53) else if (m.level > 0.7f) Color.rgb(255, 213, 79) else Color.rgb(76, 175, 80))
+                    info.text = "Quelle: ${mic.nameOf(m.routed)} · ${m.sampleRate / 1000} kHz – sprich oder reibe am Mikrofon"
+                    if (android.os.SystemClock.uptimeMillis() - t0 > 20000) { stopMicTest(); info.text = "Test beendet (20 s)" ; return }
+                    bar.postDelayed(this, 80)
+                }
+            }
+            micTestTicker = tick
+            bar.post(tick)
+        }
+        val wantBt = settings.micMode == "bluetooth" || (settings.micMode == "auto" && mic.btAvailable())
+        if (wantBt) {
+            if (!mic.btAvailable()) { info.text = "Kein Bluetooth-Mikrofon verbunden"; return }
+            info.text = "🎤 Mikrofon wird verbunden …"
+            mic.connectBt(5000) { ok ->
+                if (ok) run(mic.btInput(), true) else info.text = "Bluetooth-Mikrofon antwortet nicht (5 s). Ist es eingeschaltet und verbunden?"
+            }
+        } else run(null, false)
+    }
+
+    private fun stopMicTest() {
+        micTestTicker = null
+        micTest?.let { it.stop(); micTest = null; if (recording == null) mic.release() }
+        if (settings.voiceTrigger && recording == null) startVoice()
+    }
+
+    /** Anzeige der Tonquelle in der Video-Ansicht. Während der Aufnahme: die tatsächlich genutzte. */
+    private fun updateMicLabel() {
+        if (!::micLabel.isInitialized) return
+        val show = videoMode && settings.audio && settings.timelapse == 0
+        micLabel.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) return
+        val rec = recording != null
+        val ext = extRec
+        val (txt, warn) = when {
+            rec && ext != null -> {
+                val d = ext.routed
+                val lost = extIsBt && d != null && d.type != android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                ("🎤 Mikro: " + mic.nameOf(d) + if (lost) " ⚠️ Bluetooth getrennt" else "") to lost
+            }
+            rec -> ("🎤 Mikro: " + cameraXMicName()) to false
+            micConnecting -> "🎤 Mikrofon wird verbunden …" to false
+            else -> ("🎤 " + micModeLabel()) to false
+        }
+        micLabel.text = txt
+        micLabel.setTextColor(if (warn) Color.rgb(255, 82, 82) else Color.WHITE)
+    }
+
+    /** Welches Mikrofon nutzt CameraX gerade wirklich? */
+    private fun cameraXMicName(): String {
+        return try {
+            val cfg = audioManager.activeRecordingConfigurations.firstOrNull {
+                it.clientAudioSource == android.media.MediaRecorder.AudioSource.CAMCORDER
+            } ?: audioManager.activeRecordingConfigurations.firstOrNull()
+            mic.nameOf(cfg?.audioDevice ?: mic.usbInput() ?: mic.builtinInput())
+        } catch (e: Exception) { "Handy-Mikrofon" }
     }
 
     private fun openViewEditor() {
@@ -2860,17 +2984,89 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---- Tonquelle für die Aufnahme ----
+    private val mic by lazy { MicRouter(this) }
+    private var extRec: ExtAudioRecorder? = null
+    private var extIsBt = false
+    private var videoStartNs = 0L
+    private var micConnecting = false
+
+    /** Wählt die Tonquelle (ggf. Bluetooth verbinden) und startet dann die Aufnahme. */
+    private fun startRecording() {
+        if (recording != null || micConnecting) return
+        stopMicTest()
+        if (settings.timelapse != 0 || !settings.audio || !granted(Manifest.permission.RECORD_AUDIO)) { startRecordingNow(null, false); return }
+        val mode = settings.micMode
+        val btOk = mic.btAvailable()
+        when {
+            mode == "bluetooth" || (mode == "auto" && btOk) -> {
+                if (!btOk) { askPhoneMic("Kein Bluetooth-Mikrofon verbunden."); return }
+                if (Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
+                    btPermLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    toast("Bitte Bluetooth erlauben und dann nochmal aufnehmen")
+                    return
+                }
+                voice.stop()
+                micConnecting = true
+                updateMicLabel()
+                recIndicator.text = "🎤 Mikrofon wird verbunden …"
+                recIndicator.visibility = View.VISIBLE
+                mic.connectBt(5000) { ok ->
+                    micConnecting = false
+                    if (ok) startRecordingNow(mic.btInput(), true)
+                    else {
+                        updateUi()
+                        askPhoneMic("Das Bluetooth-Mikrofon ${mic.btName()} hat sich nicht innerhalb von 5 Sekunden verbunden.")
+                    }
+                }
+            }
+            mode == "usb" && mic.usbInput() == null -> askPhoneMic("Kein USB-/Kabel-Mikrofon angeschlossen.")
+            // Handy gewählt, aber USB steckt (würde sonst automatisch genommen): Handy-Mikrofon gezielt aufnehmen
+            mode == "phone" && mic.usbInput() != null -> startRecordingNow(mic.builtinInput(), false)
+            else -> startRecordingNow(null, false) // CameraX-Ton: Handy bzw. USB automatisch
+        }
+    }
+
+    private fun askPhoneMic(reason: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("🎤 Mikrofon")
+            .setMessage("$reason\n\nMit dem Handy-Mikrofon aufnehmen?")
+            .setPositiveButton("Mit Handy-Mikrofon") { _, _ -> startRecordingNow(null, false) }
+            .setNegativeButton("Abbrechen") { _, _ -> updateUi() }
+            .show()
+    }
+
     @SuppressLint("MissingPermission")
     @androidx.annotation.OptIn(ExperimentalPersistentRecording::class)
-    private fun startRecording() {
-        val vc = videoCapture ?: return
+    private fun startRecordingNow(extDevice: android.media.AudioDeviceInfo?, bluetooth: Boolean) {
+        val vc = videoCapture ?: run { mic.release(); return }
+        // Externes Mikrofon (Bluetooth bzw. gezielt gewähltes Gerät): Ton separat als WAV mitschneiden
+        extRec = null
+        extIsBt = bluetooth
+        if (bluetooth || extDevice != null) {
+            val r = ExtAudioRecorder(extDevice, bluetooth, File(cacheDir, "mic_raw_${System.currentTimeMillis()}.wav"))
+            if (!r.start()) {
+                mic.release()
+                askPhoneMic("Das Mikrofon ließ sich nicht starten.")
+                return
+            }
+            r.onRouted = { d ->
+                updateMicLabel()
+                if (bluetooth && recording != null && d != null && d.type != android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO)
+                    toast("⚠️ Bluetooth-Mikrofon getrennt – Aufnahme läuft mit ${mic.nameOf(d)} weiter")
+            }
+            mic.onBtLost = {
+                updateMicLabel()
+                if (recording != null) toast("⚠️ Bluetooth-Mikrofon getrennt – die Aufnahme läuft weiter")
+            }
+            extRec = r
+        }
         if (settings.lookEnabled) Looks.refreshStamp()
         MediaStoreUtil.subFolder = currentFolder()
         recordingFolder = MediaStoreUtil.subFolder
         voice.stop() // Mikrofon für die Aufnahme freigeben
         markerTimes.clear()
         lastRecordedNs = 0L
-        if (settings.audio && settings.micMode == "bluetooth") startBluetoothMic()
         val opts = MediaStoreOutputOptions.Builder(contentResolver, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             .setContentValues(MediaStoreUtil.videoValues(MediaStoreUtil.fileName("MoCam")))
             .build()
@@ -2880,13 +3076,14 @@ class MainActivity : AppCompatActivity() {
         fxState.timelapseFactor = timelapse
         fxState.timelapseGen++
         fxState.timelapseActive = timelapse > 1
-        if (timelapse == 0 && settings.audio && granted(Manifest.permission.RECORD_AUDIO)) {
+        if (timelapse == 0 && settings.audio && granted(Manifest.permission.RECORD_AUDIO) && extRec == null) {
             pending = pending.withAudioEnabled()
         }
         isPaused = false
         recording = pending.start(mainExec) { event ->
             when (event) {
                 is VideoRecordEvent.Start -> {
+                    videoStartNs = System.nanoTime()
                     sound.play(MediaActionSound.START_VIDEO_RECORDING)
                     lowerFired.clear()
                     gifFired.clear()
@@ -2899,11 +3096,13 @@ class MainActivity : AppCompatActivity() {
                     updateUi()
                 }
                 is VideoRecordEvent.Pause -> {
+                    extRec?.paused = true
                     isPaused = true
                     prompterView.playing = false
                     updateUi()
                 }
                 is VideoRecordEvent.Resume -> {
+                    extRec?.paused = false
                     isPaused = false
                     if (prompterActive() && settings.prompterAutoStart) prompterView.playing = true
                     updateUi()
@@ -2922,7 +3121,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (limit > 0 && s >= limit) stopRecording()
                     // #8 Pegel
-                    val amp = event.recordingStats.audioStats.audioAmplitude
+                    val amp = extRec?.level?.toDouble() ?: event.recordingStats.audioStats.audioAmplitude
+                    if (s % 2 == 0L) updateMicLabel()
                     audioLevel.progress = (amp * 100).roundToInt().coerceIn(0, 100)
                     audioLevel.progressTintList = android.content.res.ColorStateList.valueOf(
                         if (amp > 0.9) Color.rgb(229, 57, 53) else if (amp > 0.7) Color.rgb(255, 213, 79) else Color.rgb(76, 175, 80)
@@ -2934,13 +3134,13 @@ class MainActivity : AppCompatActivity() {
                     recording = null
                     fxState.timelapseActive = false
                     stopLowerThird()
-                    stopBluetoothMic()
+                    val extWav = finishExtAudio(!event.hasError() || event.error == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE)
                     isPaused = false
                     prompterView.playing = false
                     if (!event.hasError() || event.error == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE) {
                         setLastMedia(event.outputResults.outputUri, true)
                         saveMarkers(event.outputResults.outputUri)
-                        if (!startPostProcessing(event.outputResults.outputUri)) toast("Video gespeichert")
+                        if (!startPostProcessing(event.outputResults.outputUri, extWav)) toast("Video gespeichert")
                     } else {
                         Log.e(TAG, "Video-Fehler ${event.error}", event.cause)
                         toast("Videofehler (${event.error})")
@@ -4083,10 +4283,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Schieberegler von min bis max; zeigt den Wert in Prozent. */
-    private fun uiSlider(label: String, min: Float, max: Float, value: Float, onChange: (Float) -> Unit) {
+    private fun uiSlider(label: String, min: Float, max: Float, value: Float,
+                         fmt: ((Float) -> String)? = null, onChange: (Float) -> Unit) {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         val lbl = uiText("", 13f)
-        fun show(v: Float) { lbl.text = "$label: ${(v * 100).roundToInt()} %" }
+        fun show(v: Float) { lbl.text = "$label: " + (fmt?.invoke(v) ?: "${(v * 100).roundToInt()} %") }
         show(value)
         row.addView(lbl, LinearLayout.LayoutParams(dp(150), LinearLayout.LayoutParams.WRAP_CONTENT))
         val sb = SeekBar(this).apply {
@@ -4494,7 +4695,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Startet Untertitel und/oder Intro/Outro für ein fertiges Video. @return true wenn gestartet. */
-    private fun startPostProcessing(uri: Uri): Boolean {
+    private fun startPostProcessing(uri: Uri, extAudio: File? = null): Boolean {
         val subs = settings.subtitlesEnabled && Subtitles.isModelReady(this, settings.subtitleLang, settings.subtitleEngine) && settings.timelapse == 0
         val intro = if (settings.introOutroEnabled) introFile().takeIf { it.exists() } else null
         val outro = if (settings.introOutroEnabled) outroFile().takeIf { it.exists() } else null
@@ -4503,13 +4704,14 @@ class MainActivity : AppCompatActivity() {
             settings.lowerRepeats else emptyList()
         val lookD = if (settings.lookEnabled) Looks.def(settings.lookId) else null
         val sfx = lookD?.let { Looks.SOUND_FILES.getOrNull(settings.lookSound(it.id, it.sound)) }
-        if (!subs && intro == null && outro == null && lowerPost.isEmpty() && sfx == null && settings.denoise == 0) return false
+        if (!subs && intro == null && outro == null && lowerPost.isEmpty() && sfx == null && settings.denoise == 0 && extAudio == null) return false
         post.enqueue(PostProcessor.Job(uri, recordingFolder, subs, intro, outro,
             settings.clipImageSec("intro"), settings.clipImageSec("outro"),
             settings.subtitleMode, settings.subtitleStyle, settings.subtitleLang,
             settings.subtitleEngine, settings.subtitleWords, settings.subtitleSkipPauses,
             lowerPost, settings.lowerName, settings.lowerTitle, settings.lowerStyle, settings.lowerSeconds,
-            settings.denoise, sfx, Looks.VOLUMES.getOrElse(settings.lookVolume) { Looks.VOLUMES[1] }.second))
+            settings.denoise, sfx, Looks.VOLUMES.getOrElse(settings.lookVolume) { Looks.VOLUMES[1] }.second,
+            extAudio = extAudio))
         toast("Video gespeichert – wird jetzt bearbeitet")
         return true
     }
@@ -5156,7 +5358,6 @@ class MainActivity : AppCompatActivity() {
     // =====================================================================
 
     private val audioManager by lazy { getSystemService(AUDIO_SERVICE) as android.media.AudioManager }
-    private var btMicActive = false
 
     private fun inputDevicesText(): String {
         val names = audioManager.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS).map {
@@ -5171,25 +5372,20 @@ class MainActivity : AppCompatActivity() {
         return if (names.isEmpty()) "Intern" else names.joinToString(", ")
     }
 
-    @Suppress("DEPRECATION")
-    private fun startBluetoothMic() {
-        try {
-            audioManager.startBluetoothSco()
-            audioManager.isBluetoothScoOn = true
-            btMicActive = true
-        } catch (e: Exception) {
-            toast("Bluetooth-Mikrofon nicht verfügbar – internes Mikrofon")
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun stopBluetoothMic() {
-        if (!btMicActive) return
-        try {
-            audioManager.isBluetoothScoOn = false
-            audioManager.stopBluetoothSco()
-        } catch (e: Exception) { }
-        btMicActive = false
+    /** Externe Tonaufnahme beenden, Bluetooth freigeben und den Ton zum Video ausrichten. */
+    private fun finishExtAudio(ok: Boolean): File? {
+        val r = extRec ?: run { mic.release(); return null }
+        extRec = null
+        r.stop()
+        mic.release()
+        mic.onBtLost = null
+        if (!ok || r.firstSampleNs == 0L || videoStartNs == 0L) { r.file.delete(); return null }
+        val shiftMs = (videoStartNs - r.firstSampleNs) / 1_000_000L + settings.micOffsetMs
+        val out = File(cacheDir, "mic_${System.currentTimeMillis()}.wav")
+        val done = try { ExtAudioRecorder.align(r.file, r.sampleRate, shiftMs, out) } catch (e: Exception) { false }
+        r.file.delete()
+        Log.i(TAG, "Mikrofonton: ${r.sampleRate} Hz, Versatz $shiftMs ms, Quelle ${mic.nameOf(r.routed)}")
+        return if (done) out else null
     }
 
     // =====================================================================
@@ -5608,6 +5804,7 @@ class MainActivity : AppCompatActivity() {
         btnTimelapse.text = if (settings.timelapse == 0) "⏩ Zeitraffer aus" else "⏩ Zeitraffer ${settings.timelapse}x"
         btnTimelapse.visibility = if (videoMode) View.VISIBLE else View.GONE
         audioLevel.visibility = if (rec && settings.audio && settings.timelapse == 0) View.VISIBLE else View.GONE
+        updateMicLabel()
         btnGrid.text = if (settings.grid) "▦ Raster an" else "▦ Raster aus"
         btnZebra.text = if (settings.zebra) "🦓 Zebra an" else "🦓 Zebra aus"
         btnPro.text = if (proActive()) "🎛 Pro aktiv" else "🎛 Pro"

@@ -186,6 +186,22 @@
             android:progressTint="#4CAF50"
             android:visibility="gone" />
 
+        <!-- Aktive Tonquelle -->
+        <TextView
+            android:id="@+id/micLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/chip_bg"
+            android:paddingStart="10dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="2dp"
+            android:textColor="#FFFFFF"
+            android:textSize="12sp"
+            android:visibility="gone" />
+
         <!-- #9/#10 Nachbearbeitung -->
         <LinearLayout
             android:id="@+id/processingRow"
